@@ -16,24 +16,42 @@ enum Installer {
     }
 
     static let claudeEvents = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-                               "Notification", "Stop", "SessionEnd", "PermissionRequest"]
+                               "Notification", "Stop", "SessionEnd", "PermissionRequest",
+                               "SubagentStart", "SubagentStop"]
 
     static var claudeHookCommand: String { "'\(cliPath)' claude-hook" }
 
-    static var claudeHooksInstalled: Bool {
-        guard let text = try? String(contentsOf: claudeSettingsURL, encoding: .utf8) else { return false }
-        return text.contains(claudeHookCommand.replacingOccurrences(of: "/", with: "\\/")) || text.contains(claudeHookCommand)
+    static var claudeHooksInstalled: Bool { !installedClaudeEvents.isEmpty }
+
+    /// Whether the installed hooks miss events that were added later. The ones
+    /// that are there keep working.
+    static var claudeHooksNeedUpdate: Bool {
+        let installed = installedClaudeEvents
+        return !installed.isEmpty && !installed.isSuperset(of: claudeEvents)
     }
 
-    /// Whether the installed hooks include `PermissionRequest` (added later,
-    /// so older installs need "Reinstall Claude Code hooks").
-    static var claudePermissionHookInstalled: Bool {
-        guard let data = try? Data(contentsOf: claudeSettingsURL),
-              let settings = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let groups = (settings["hooks"] as? [String: Any])?["PermissionRequest"] as? [[String: Any]] else { return false }
-        return groups.contains { group in
-            (group["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String) == claudeHookCommand }
-        }
+    /// The last look at the settings; views ask for it often.
+    private static var checkedEvents: (modified: Date, events: Set<String>)?
+
+    private static var installedClaudeEvents: Set<String> {
+        let path = claudeSettingsURL.resolvingSymlinksInPath().path
+        guard let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return [] }
+        if let checkedEvents, checkedEvents.modified == modified { return checkedEvents.events }
+        let settings = FileManager.default.contents(atPath: path)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let events = events(running: claudeHookCommand, in: settings ?? [:])
+        checkedEvents = (modified, events)
+        return events
+    }
+
+    /// The events that run `command` in Claude Code's settings.
+    static func events(running command: String, in settings: [String: Any]) -> Set<String> {
+        let hooks = settings["hooks"] as? [String: Any] ?? [:]
+        return Set(hooks.keys.filter { event in
+            (hooks[event] as? [[String: Any]] ?? []).contains { group in
+                (group["hooks"] as? [[String: Any]] ?? []).contains { $0["command"] as? String == command }
+            }
+        })
     }
 
     /// Adds our hook to each Claude Code event in ~/.claude/settings.json,
@@ -78,7 +96,7 @@ enum Installer {
             let data = try JSONSerialization.data(withJSONObject: settings,
                                                   options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
             try data.write(to: url, options: .atomic)
-            NotchModel.shared.show(Banner(icon: .claude, tint: .claude, title: "Claude Code hooks installed",
+            NotchModel.shared.show(Banner(icon: .claude, title: "Claude Code hooks installed",
                                           subtitle: "Start a new claude session to see it here", duration: 4))
         } catch {
             alert("Couldn't write Claude Code settings", error.localizedDescription)
@@ -115,7 +133,7 @@ enum Installer {
                     try line.write(to: zshrcURL, atomically: true, encoding: .utf8)
                 }
             }
-            NotchModel.shared.show(Banner(icon: .symbol("apple.terminal.fill"), tint: .green,
+            NotchModel.shared.show(Banner(icon: .symbol("terminal"),
                                           title: "Shell integration installed",
                                           subtitle: "Open a new terminal window", duration: 4))
         } catch {

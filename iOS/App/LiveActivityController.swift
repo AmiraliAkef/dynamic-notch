@@ -24,17 +24,42 @@ final class LiveActivityController: ObservableObject {
 
     var areActivitiesEnabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
+    /// Whether an update can alert now. iOS may have ended the activity while
+    /// the app was suspended, before the app hears of it.
+    var canAlert: Bool {
+        adoptExisting()
+        guard areActivitiesEnabled, let activity else { return false }
+        let started = UserDefaults.standard.object(forKey: Self.startedKey) as? Date ?? .distantPast
+        return Self.isLive(activity) && Date.now < started.addingTimeInterval(Self.maxAge)
+    }
+
+    private static let startedKey = "liveActivity.startedAt"
+    /// Just under the 8 hours after which iOS ends a Live Activity.
+    private static let maxAge: TimeInterval = 8 * 3600 - 60
+
+    private static func isLive(_ activity: Activity<AgentActivityAttributes>) -> Bool {
+        activity.activityState == .active || activity.activityState == .stale
+    }
+
     private var activity: Activity<AgentActivityAttributes>?
     private var lastState = AgentActivityAttributes.ContentState.placeholder
 
-    /// Picks up an activity from a previous launch, or starts one. Call when
-    /// the app comes to the foreground.
-    func startIfNeeded() {
-        if activity == nil, let existing = Activity<AgentActivityAttributes>.activities.first(where: {
-            $0.activityState == .active || $0.activityState == .stale
-        }) {
+    /// Picks up an activity from a previous launch, also when iOS relaunched
+    /// the app in the background.
+    private func adoptExisting() {
+        if let activity, !Self.isLive(activity) {
+            self.activity = nil
+            isRunning = false
+        }
+        if activity == nil, let existing = Activity<AgentActivityAttributes>.activities.first(where: Self.isLive) {
             track(existing)
         }
+    }
+
+    /// Picks up the running activity or starts one. Call when the app comes to
+    /// the foreground.
+    func startIfNeeded() {
+        adoptExisting()
         // Extra activities (shouldn't happen) would show twice.
         for other in Activity<AgentActivityAttributes>.activities where other.id != activity?.id {
             Task { await other.end(nil, dismissalPolicy: .immediate) }
@@ -48,6 +73,7 @@ final class LiveActivityController: ObservableObject {
         do {
             let started = try Activity.request(attributes: AgentActivityAttributes(),
                                                content: content(for: lastState), pushType: nil)
+            UserDefaults.standard.set(Date.now, forKey: Self.startedKey)
             track(started)
         } catch {
             print("Couldn't start the Live Activity: \(error)")
@@ -55,15 +81,16 @@ final class LiveActivityController: ObservableObject {
     }
 
     /// With `alert`, the update lights up the screen and expands the Dynamic
-    /// Island, for a new permission request.
-    func update(status: AgentStatus, prompt: PermissionPrompt?, connected: Bool, alert: PermissionPrompt? = nil) {
+    /// Island, for a new request.
+    func update(status: AgentStatus, prompt: PermissionPrompt?, connected: Bool, alert: Alerts.Need? = nil) {
         lastState = .init(status: status, connected: connected, updatedAt: connected ? .now : lastState.updatedAt,
                           prompt: prompt)
+        adoptExisting()
         guard let activity else { return }
         let content = content(for: lastState)
         if let alert {
-            let configuration = AlertConfiguration(title: "\(alert.project) needs permission",
-                                                   body: "\(alert.title): \(String(alert.detail.prefix(80)))",
+            let configuration = AlertConfiguration(title: "\(alert.project) needs you",
+                                                   body: "\(alert.title)",
                                                    sound: .default)
             Task { await activity.update(content, alertConfiguration: configuration) }
         } else {

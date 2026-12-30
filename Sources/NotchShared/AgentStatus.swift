@@ -17,14 +17,57 @@ public struct AgentStatus: Codable, Hashable, Sendable {
         public var state: State
         /// When the agent started its current turn (or started waiting).
         public var since: Date
+        /// What it's doing, e.g. "Running Edit": the tool's name, never a command.
+        /// Optional so statuses from older Mac builds still decode.
+        public var detail: String?
+        /// How many subagents the session is running now; nil for none.
+        public var subagentCount: Int?
+        /// The oldest of them, as many as fit. Optional, like `detail`.
+        public var subagents: [Subagent]?
 
-        public init(project: String, state: State, since: Date) {
+        public init(project: String, state: State, since: Date, detail: String? = nil,
+                    subagents: [Subagent] = []) {
+            self.subagentCount = subagents.isEmpty ? nil : subagents.count
+            self.subagents = subagents.isEmpty ? nil : Array(subagents.prefix(8))
             self.project = String(project.prefix(24))
             self.state = state
             self.since = since
+            self.detail = detail.map { String($0.prefix(28)) }
         }
 
-        enum CodingKeys: String, CodingKey { case project = "p", state = "s", since = "t" }
+        enum CodingKeys: String, CodingKey {
+            case project = "p", state = "s", since = "t", detail = "d", subagentCount = "n", subagents = "u"
+        }
+    }
+
+    /// Part of a session's work that Claude handed to a helper agent.
+    public struct Subagent: Codable, Hashable, Sendable {
+        /// The task's short description, or the agent's type without one.
+        public var name: String
+        public var since: Date
+
+        public init(name: String, since: Date) {
+            self.name = String(name.prefix(28))
+            self.since = since
+        }
+
+        enum CodingKeys: String, CodingKey { case name = "n", since = "t" }
+    }
+
+    /// The agent that finished last, for when nothing else is running.
+    public struct Finished: Codable, Hashable, Sendable {
+        public var project: String
+        public var at: Date
+        /// How long its turn took, in whole seconds.
+        public var turn: Int?
+
+        public init(project: String, at: Date, turn: TimeInterval?) {
+            self.project = String(project.prefix(24))
+            self.at = at
+            self.turn = turn.map { Int($0.rounded()) }
+        }
+
+        enum CodingKeys: String, CodingKey { case project = "p", at = "t", turn = "d" }
     }
 
     /// Busy agents only, waiting ones first.
@@ -42,12 +85,15 @@ public struct AgentStatus: Codable, Hashable, Sendable {
     public var pendingRequest: UInt32?
     /// How many permission requests are waiting, including `pendingRequest`.
     public var pendingRequests: Int?
+    /// Optional, like `Agent.detail`.
+    public var lastFinished: Finished?
     /// When the Mac sent this; the phone treats old statuses as stale.
     public var sentAt: Date
 
     public init(agents: [Agent], hiddenAgents: Int = 0, caffeinated: Bool, canCaffeinate: Bool? = nil,
                 battery: Int?, charging: Bool, pendingRequest: UInt32? = nil, pendingRequests: Int? = nil,
-                sentAt: Date = .now) {
+                lastFinished: Finished? = nil, sentAt: Date = .now) {
+        self.lastFinished = lastFinished
         self.canCaffeinate = canCaffeinate
         self.pendingRequest = pendingRequest
         self.pendingRequests = pendingRequests
@@ -61,7 +107,7 @@ public struct AgentStatus: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case agents = "a", hiddenAgents = "h", caffeinated = "c", canCaffeinate = "k", battery = "b",
-             charging = "p", pendingRequest = "r", pendingRequests = "n", sentAt = "t"
+             charging = "p", pendingRequest = "r", pendingRequests = "n", lastFinished = "f", sentAt = "t"
     }
 
     public static let idle = AgentStatus(agents: [], caffeinated: false, battery: nil, charging: false,
@@ -73,6 +119,8 @@ public struct AgentStatus: Codable, Hashable, Sendable {
     public var workingCount: Int { agents.count - waitingCount + hiddenAgents }
     public var busyCount: Int { agents.count + hiddenAgents }
     public var isBusy: Bool { busyCount > 0 }
+    /// Subagents running in all the sessions listed in `agents`.
+    public var subagentCount: Int { agents.reduce(0) { $0 + ($1.subagentCount ?? 0) } }
 
     /// Earliest start among busy agents, for a single ticking timer.
     public var busySince: Date? { agents.map(\.since).min() }
@@ -105,13 +153,31 @@ public struct AgentStatus: Codable, Hashable, Sendable {
         return decoder
     }()
 
-    /// Encodes the status, dropping agents (counted in `hiddenAgents`) until
-    /// it fits in `maxLength` bytes.
+    /// The status without the tool names, which change many times a minute.
+    public var withoutDetails: AgentStatus {
+        var status = self
+        for index in status.agents.indices { status.agents[index].detail = nil }
+        return status
+    }
+
+    /// Encodes the status, dropping the nice-to-have details first, then
+    /// agents (counted in `hiddenAgents`), until it fits in `maxLength` bytes.
     public func encoded(maxLength: Int = 512) -> Data {
         var status = self
         while true {
             let data = (try? Self.encoder.encode(status)) ?? Data()
-            if data.count <= maxLength || status.agents.isEmpty { return data }
+            if data.count <= maxLength { return data }
+            if status.lastFinished != nil { status.lastFinished = nil; continue }
+            if status.agents.contains(where: { $0.detail != nil }) { status = status.withoutDetails; continue }
+            // The names of subagents, longest list first; their count stays.
+            if let index = status.agents.indices.max(by: {
+                (status.agents[$0].subagents?.count ?? 0) < (status.agents[$1].subagents?.count ?? 0)
+            }), var names = status.agents[index].subagents {
+                names.removeLast()
+                status.agents[index].subagents = names.isEmpty ? nil : names
+                continue
+            }
+            if status.agents.isEmpty { return data }
             status.agents.removeLast()
             status.hiddenAgents += 1
         }
@@ -188,6 +254,10 @@ public struct AgentCommand: Codable, Sendable {
     /// For `.permission`: which request is answered, and how.
     public var request: UInt32?
     public var decision: PermissionDecision?
+    /// For `.answer`: the chosen options, as indexes into the prompt's `options`…
+    public var choices: [Int]?
+    /// …or the user's own words instead.
+    public var text: String?
     /// Milliseconds since 1970.
     public var sentAt: Int64
 
@@ -203,7 +273,19 @@ public struct AgentCommand: Codable, Sendable {
         self.decision = decision
     }
 
-    enum CodingKeys: String, CodingKey { case action = "a", on = "o", request = "i", decision = "d", sentAt = "t" }
+    /// The longest typed answer, in bytes, that surely fits in one write.
+    public static let maxTextBytes = 240
+
+    /// Answers a question from Claude (`PermissionPrompt.Kind.question`).
+    public init(answering request: UInt32, choices: [Int], text: String? = nil, sentAt: Date = .now) {
+        self.init(answering: request, with: .answer, sentAt: sentAt)
+        self.choices = choices
+        self.text = text
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case action = "a", on = "o", request = "i", decision = "d", choices = "c", text = "x", sentAt = "t"
+    }
 
     public func sealed(key: SymmetricKey) -> Data? {
         guard let data = try? JSONEncoder().encode(self) else { return nil }
@@ -220,12 +302,38 @@ public enum PermissionDecision: String, Codable, Sendable {
     case allow, deny
     /// Allow, and add the rule Claude Code suggested so it doesn't ask again.
     case always
+    /// Answers a question; the answer is in `AgentCommand.choices` or `.text`.
+    case answer
 }
 
 /// A Claude Code permission request ("Allow Bash: rm -rf build?"), as the
 /// phone shows it. Sent as one long Bluetooth read (at most 512 bytes), so
 /// `encoded(maxLength:)` shortens the text until it fits.
+///
+/// Claude's own questions travel the same way, one question at a time: each
+/// question of a set is a prompt with its own id.
 public struct PermissionPrompt: Codable, Hashable, Sendable {
+    public enum Kind: Int, Codable, Sendable {
+        /// Allow or deny a tool.
+        case permission = 0
+        /// Pick from `options`, or type an answer. `detail` is the question.
+        case question = 1
+        /// Something that can only be answered on the Mac, such as a plan.
+        case notice = 2
+    }
+
+    public struct Option: Codable, Hashable, Sendable {
+        public var label: String
+        public var about: String?
+
+        public init(label: String, about: String? = nil) {
+            self.label = label
+            self.about = about
+        }
+
+        enum CodingKeys: String, CodingKey { case label = "l", about = "b" }
+    }
+
     public var id: UInt32
     public var project: String
     /// Claude Code's tool name: Bash, Edit, WebFetch, mcp__server__tool…
@@ -237,9 +345,25 @@ public struct PermissionPrompt: Codable, Hashable, Sendable {
     /// Whether Claude Code suggested a rule, so "Always allow" can be offered.
     public var canAlwaysAllow: Bool
     public var since: Date
+    /// Nil means `.permission`, as from older Mac builds; read `kind`.
+    private var rawKind: Kind?
+    /// For questions: the choices, in the order `AgentCommand.choices` refers to.
+    public var options: [Option]?
+    public var multiSelect: Bool?
+    /// For a set of questions: which one this is (from 1), and of how many.
+    public var step: Int?
+    public var steps: Int?
+
+    public var kind: Kind { rawKind ?? .permission }
 
     public init(id: UInt32, project: String, tool: String, detail: String, note: String? = nil,
-                canAlwaysAllow: Bool = false, since: Date = .now) {
+                canAlwaysAllow: Bool = false, since: Date = .now, kind: Kind = .permission,
+                options: [Option] = [], multiSelect: Bool = false, step: Int? = nil, steps: Int? = nil) {
+        self.rawKind = kind == .permission ? nil : kind
+        self.options = options.isEmpty ? nil : options
+        self.multiSelect = multiSelect ? true : nil
+        self.step = step
+        self.steps = steps
         self.id = id
         self.project = String(project.prefix(24))
         self.tool = tool
@@ -250,12 +374,15 @@ public struct PermissionPrompt: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id = "i", project = "p", tool = "o", detail = "d", note = "e", canAlwaysAllow = "a", since = "t"
+        case id = "i", project = "p", tool = "o", detail = "d", note = "e", canAlwaysAllow = "a", since = "t",
+             rawKind = "k", options = "c", multiSelect = "m", step = "s", steps = "z"
     }
 
     /// What Claude wants to do, in a few words.
     public var title: String {
         switch tool {
+        case "AskUserQuestion": return "Claude has a question"
+        case "ExitPlanMode": return "Review a plan on your Mac"
         case "Bash": return "Run a command"
         case "Edit", "MultiEdit": return "Edit a file"
         case "Write": return "Write a file"
@@ -278,6 +405,8 @@ public struct PermissionPrompt: Codable, Hashable, Sendable {
     /// An SF Symbol for the tool.
     public var symbol: String {
         switch tool {
+        case "AskUserQuestion": return "questionmark.bubble"
+        case "ExitPlanMode": return "list.bullet.clipboard"
         case "Bash": return "terminal"
         case "Edit", "MultiEdit", "Write", "NotebookEdit": return "pencil"
         case "Read": return "doc.text"
@@ -288,17 +417,29 @@ public struct PermissionPrompt: Codable, Hashable, Sendable {
         }
     }
 
-    /// Encodes the prompt, shortening the note and then the detail until it
-    /// fits in `maxLength` bytes.
+    /// Encodes the prompt, shortening the options' descriptions, the note, the
+    /// detail and last the options' labels until it fits in `maxLength` bytes.
     public func encoded(maxLength: Int = 512 - AgentLink.sealOverhead) -> Data {
         var prompt = self
         while true {
             let data = (try? AgentStatus.encoder.encode(prompt)) ?? Data()
             if data.count <= maxLength { return data }
-            if let note = prompt.note, !note.isEmpty {
+            func shorter(_ text: String) -> String { String(text.prefix(text.count * 3 / 4)) + "…" }
+            if let longest = (prompt.options ?? []).compactMap(\.about?.count).max() {
+                // Together, so no option looks more explained than another.
+                for index in prompt.options!.indices {
+                    guard let about = prompt.options![index].about else { continue }
+                    if longest <= 24 { prompt.options![index].about = nil }
+                    else if about.count > longest * 3 / 4 { prompt.options![index].about = shorter(about) }
+                }
+            } else if let note = prompt.note, !note.isEmpty {
                 prompt.note = note.count > 40 ? String(note.prefix(note.count * 3 / 4)) + "…" : nil
             } else if prompt.detail.count > 16 {
-                prompt.detail = String(prompt.detail.prefix(prompt.detail.count * 3 / 4)) + "…"
+                prompt.detail = shorter(prompt.detail)
+            } else if let longest = (prompt.options ?? []).map(\.label.count).max(), longest > 12 {
+                for index in prompt.options!.indices where prompt.options![index].label.count > longest * 3 / 4 {
+                    prompt.options![index].label = shorter(prompt.options![index].label)
+                }
             } else {
                 return data
             }

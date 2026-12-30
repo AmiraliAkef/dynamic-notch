@@ -26,8 +26,7 @@ enum MessageRouter {
             guard Settings.shared.bool(Settings.Key.timers) else { return }
             TimerStore.shared.handleStopwatch(action: message["action"] as? String ?? "start")
         case "notify":
-            NotchModel.shared.show(Banner(icon: .symbol(message["icon"] as? String ?? "bell.fill"),
-                                          tint: .white,
+            NotchModel.shared.show(Banner(icon: .symbol(message["icon"] as? String ?? "terminal"),
                                           title: message["title"] as? String ?? "",
                                           subtitle: message["subtitle"] as? String,
                                           duration: message["seconds"] as? Double ?? 4))
@@ -35,7 +34,7 @@ enum MessageRouter {
             Demo.showcase()
         case "expand":
             let tab = (message["tab"] as? String).flatMap(NotchTab.init(rawValue:))
-            withAnimation(NotchAnimation.open) { NotchModel.shared.expand(tab: tab) }
+            NotchModel.shared.expand(tab: tab)
         case "snapshot":
             if let path = message["path"] as? String { AppDelegate.shared?.windowController?.snapshot(to: path) }
         case "install":
@@ -83,6 +82,9 @@ enum MessageRouter {
     static func performBannerAction(_ id: String) {
         if id.hasPrefix("timer.stop."), let uuid = UUID(uuidString: String(id.dropFirst("timer.stop.".count))) {
             TimerStore.shared.cancel(uuid)
+        } else if id.hasPrefix(ClaudeStore.openAction) {
+            let session = String(id.dropFirst(ClaudeStore.openAction.count))
+            activateApp(bundleID: ClaudeStore.shared.sessions.first { $0.id == session }?.hostBundle)
         }
         NotchModel.shared.dismissBanners(actionID: id)
     }

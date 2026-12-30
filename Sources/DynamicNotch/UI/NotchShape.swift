@@ -1,53 +1,41 @@
 import SwiftUI
 
-/// The notch outline: flush with the top of the screen, with small concave
-/// "ears" where it meets the menu bar and rounded bottom corners.
+/// The one black shape. Its frame includes the ears, so give it `width + 2 * ear`.
+/// Animating `ear`, `bottom` and the frame together makes it stretch as one piece.
 struct NotchShape: Shape {
-    var topRadius: CGFloat
-    var bottomRadius: CGFloat
+    var ear: CGFloat
+    var bottom: CGFloat
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(topRadius, bottomRadius) }
-        set { topRadius = newValue.first; bottomRadius = newValue.second }
+        get { AnimatablePair(ear, bottom) }
+        set { ear = newValue.first; bottom = newValue.second }
     }
 
     func path(in rect: CGRect) -> Path {
-        let t = min(topRadius, rect.width / 4)
-        let b = min(bottomRadius, (rect.width - 2 * t) / 2, rect.height - t)
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        // Left ear curves inward from the top edge.
-        p.addQuadCurve(to: CGPoint(x: rect.minX + t, y: rect.minY + t),
-                       control: CGPoint(x: rect.minX + t, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.minX + t, y: rect.maxY - b))
-        p.addQuadCurve(to: CGPoint(x: rect.minX + t + b, y: rect.maxY),
-                       control: CGPoint(x: rect.minX + t, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.maxX - t - b, y: rect.maxY))
-        p.addQuadCurve(to: CGPoint(x: rect.maxX - t, y: rect.maxY - b),
-                       control: CGPoint(x: rect.maxX - t, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.maxX - t, y: rect.minY + t))
-        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY),
-                       control: CGPoint(x: rect.maxX - t, y: rect.minY))
-        p.closeSubpath()
-        return p
-    }
-}
+        let e = min(ear, rect.height / 2, rect.width / 4)
+        let r = max(0, min(bottom, (rect.height - e) / 1.25, (rect.width - 2 * e) / 2.5))
+        // Continuous corner: the curve starts 1.25 r away and matches a circle at its midpoint.
+        let p = 1.25 * r
+        let c = 0.364 * r
+        let left = rect.minX + e
+        let right = rect.maxX - e
+        let top = rect.minY
+        let base = rect.maxY
 
-extension NotchMode {
-    var topRadius: CGFloat {
-        switch self {
-        case .idle, .compact, .split: 6
-        case .banner: 10
-        case .expanded: 14
-        }
-    }
-
-    var bottomRadius: CGFloat {
-        switch self {
-        case .idle: 10
-        case .compact, .split: 12
-        case .banner: 22
-        case .expanded: 30
-        }
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: top))
+        path.addQuadCurve(to: CGPoint(x: left, y: top + e), control: CGPoint(x: left, y: top))
+        path.addLine(to: CGPoint(x: left, y: base - p))
+        path.addCurve(to: CGPoint(x: left + p, y: base),
+                      control1: CGPoint(x: left, y: base - c),
+                      control2: CGPoint(x: left + c, y: base))
+        path.addLine(to: CGPoint(x: right - p, y: base))
+        path.addCurve(to: CGPoint(x: right, y: base - p),
+                      control1: CGPoint(x: right - c, y: base),
+                      control2: CGPoint(x: right, y: base - c))
+        path.addLine(to: CGPoint(x: right, y: top + e))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: top), control: CGPoint(x: right, y: top))
+        path.closeSubpath()
+        return path
     }
 }

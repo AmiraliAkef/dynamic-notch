@@ -3,54 +3,85 @@ import SwiftUI
 struct NotchRootView: View {
     @EnvironmentObject private var model: NotchModel
 
+    /// Everything that reshapes the notch or swaps its content.
+    private struct Arrangement: Equatable {
+        var mode: NotchMode
+        var metrics: NotchMetrics
+        var primary: String?
+        var secondary: String?
+        var banner: UUID?
+        var tray: Bool
+    }
+
     var body: some View {
         let mode = model.mode
-        let size = model.size(for: mode)
-        let shape = NotchShape(topRadius: mode.topRadius, bottomRadius: mode.bottomRadius)
-        let hoverScale = model.isHovering && (mode == .compact || mode == .split) ? 1.04 : 1
+        let metrics = model.metrics(for: mode)
+        let hovering = model.isHovering && mode == .compact
+        // Hovering stretches the notch a little instead of scaling it.
+        let width = metrics.size.width + 2 * metrics.ear + (hovering ? 6 : 0)
+        let height = metrics.size.height + (hovering ? 3 : 0)
+        let shape = NotchShape(ear: metrics.ear, bottom: metrics.bottom)
+        let arrangement = Arrangement(mode: mode, metrics: metrics, primary: model.primary?.id,
+                                      secondary: mode == .split ? model.secondary?.id : nil,
+                                      banner: model.banner?.id, tray: model.trayShown)
 
         ZStack(alignment: .top) {
-            ZStack(alignment: .top) {
-                shape.fill(.black)
-                content(mode)
-                    .padding(.horizontal, mode.topRadius)
-                    .frame(width: size.width + 2 * mode.topRadius, height: size.height, alignment: .top)
+            if mode == .banner, model.trayShown, let prompt = model.banner?.ask {
+                AnswerTray(prompt: prompt)
+                    .offset(y: metrics.size.height + NotchTheme.GlassPiece.trayGap)
+                    .transition(.glassDrop)
+                    .zIndex(-1)
             }
-            .frame(width: size.width + 2 * mode.topRadius, height: size.height)
-            .clipShape(shape)
-            .contentShape(shape)
-            .shadow(color: .black.opacity(mode == .expanded || mode == .banner ? 0.45 : 0),
-                    radius: mode == .expanded ? 18 : 10, y: 6)
-            .scaleEffect(hoverScale, anchor: .top)
-            .modifier(Shake(animatableData: CGFloat(model.shakeCount)))
-            .onTapGesture { tapped(mode) }
-            .offset(x: model.mainOffset(for: mode))
 
-            // Split mode: the second activity gets its own bubble, like the
-            // detached circle on iPhone. It emerges from the notch's right edge.
             if mode == .split, let secondary = model.secondary {
                 SplitBubble(activity: secondary)
-                    .scaleEffect(hoverScale, anchor: .top)
-                    .offset(x: model.bubbleOffset)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.2, anchor: .leading)
-                            .combined(with: .offset(x: -Layout.minimalWidth / 2))
-                            .combined(with: .opacity),
-                        removal: .scale(scale: 0.2, anchor: .leading)
-                            .combined(with: .offset(x: -Layout.minimalWidth))
-                            .combined(with: .opacity)))
+                    .offset(x: model.bubbleOffset, y: DisplayOptions.usesGlass ? NotchTheme.GlassPiece.bubbleTop : 0)
+                    .transition(bubbleTransition)
+                    .zIndex(-1)
             }
+
+            ZStack(alignment: .top) {
+                shape.fill(NotchTheme.notch)
+                    .shadow(color: .black.opacity(mode == .expanded ? 0.36 : mode == .banner ? 0.30 : 0),
+                            radius: mode == .expanded ? 14 : 8, y: mode == .expanded ? 6 : 4)
+                content(mode)
+                    .frame(width: metrics.size.width, height: metrics.size.height, alignment: .top)
+                    .frame(width: width, height: height, alignment: .top)
+                    .clipShape(shape)
+            }
+            .frame(width: width, height: height)
+            // Keeps black against the screen's top edge during a downward nudge.
+            .overlay(alignment: .top) {
+                NotchTheme.notch.frame(height: 8).offset(y: -8)
+            }
+            .contentShape(shape)
+            .onTapGesture { tapped(mode) }
+            .modifier(NotchAttention(kind: .shake, trigger: model.shakeCount))
+            .modifier(NotchAttention(kind: .nudge, trigger: model.nudgeCount))
+            .offset(x: model.mainOffset(for: mode))
         }
+        .foregroundStyle(NotchTheme.textPrimary)
+        .environment(\.colorScheme, .dark)
+        // Colours that follow Increase Contrast are read when a view is built.
+        .id(model.displayOptionsVersion)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.linear(duration: 0.45), value: model.shakeCount)
-        .animation(NotchAnimation.morph, value: mode)
-        .animation(NotchAnimation.morph, value: model.primary?.id)
-        .animation(NotchAnimation.morph, value: model.secondary?.id)
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: model.isHovering)
+        .animation(DisplayOptions.reduceMotion ? nil : NotchTheme.Motion.hover, value: hovering)
+        .animation(DisplayOptions.reduceMotion ? nil : model.motion, value: arrangement)
+    }
+
+    /// The bubble emerges from the notch's right edge.
+    private var bubbleTransition: AnyTransition {
+        if DisplayOptions.reduceMotion { return .opacity.animation(NotchTheme.Motion.reduced) }
+        let hidden = AnyTransition.scale(scale: 0.4, anchor: .leading)
+            .combined(with: .offset(x: -NotchLayout.splitWing / 2))
+            .combined(with: .opacity)
+        return .asymmetric(insertion: hidden.animation(NotchTheme.Motion.glassIn),
+                           removal: hidden.animation(NotchTheme.Motion.glassOut))
     }
 
     @ViewBuilder
     private func content(_ mode: NotchMode) -> some View {
+        let notch = model.geometry.notchSize
         switch mode {
         case .idle:
             Color.clear
@@ -58,30 +89,30 @@ struct NotchRootView: View {
             if let primary = model.primary {
                 // Left wing only; the camera sits to its right.
                 HStack(spacing: 0) {
-                    CompactView(activity: primary, notchWidth: nil)
-                        .frame(width: Layout.minimalWidth)
+                    CompactView(activity: primary, slot: .wing)
+                        .frame(width: NotchLayout.splitWing, height: notch.height)
                         .id(primary.id)
-                        .transition(.blurReplace)
-                    Color.clear.frame(width: model.geometry.notchSize.width)
+                        .transition(.notchContent)
+                    Color.clear.frame(width: notch.width)
                 }
-                .frame(height: model.geometry.notchSize.height)
+                .transition(.notchContent)
             }
         case .compact:
             if let primary = model.primary {
-                CompactView(activity: primary, notchWidth: model.geometry.notchSize.width)
-                    .frame(height: model.geometry.notchSize.height)
+                CompactView(activity: primary, slot: .around(notchWidth: notch.width))
+                    .frame(height: notch.height)
                     .id(primary.id)
-                    .transition(.blurReplace)
+                    .transition(.notchContent)
             }
         case .banner:
             if let banner = model.banner {
-                BannerView(banner: banner, notchHeight: model.geometry.notchSize.height)
+                BannerView(banner: banner, notchHeight: notch.height)
                     .id(banner.id)
-                    .transition(.blurReplace.combined(with: .scale(0.9, anchor: .top)))
+                    .transition(.notchContent)
             }
         case .expanded:
             ExpandedView()
-                .transition(.blurReplace.combined(with: .scale(0.92, anchor: .top)))
+                .transition(.notchContent)
         }
     }
 
@@ -93,35 +124,48 @@ struct NotchRootView: View {
             if let bundle = banner.openBundle {
                 activateApp(bundleID: bundle)
             } else {
-                withAnimation(NotchAnimation.open) { model.expand(tab: banner.tab) }
+                model.expand(tab: banner.tab)
             }
         case .compact, .split, .idle:
-            withAnimation(NotchAnimation.open) { model.expand() }
+            model.expand()
         case .expanded:
             break
         }
     }
 }
 
-/// The detached right-hand bubble in split mode: a small notch-shaped tab.
+/// The second activity in split mode: a glass capsule, or a small notch-shaped
+/// tab without glass.
 private struct SplitBubble: View {
     @EnvironmentObject private var model: NotchModel
     var activity: Activity
 
     var body: some View {
-        let shape = NotchShape(topRadius: NotchMode.split.topRadius, bottomRadius: NotchMode.split.bottomRadius)
-        ZStack {
-            shape.fill(.black)
-            CompactView(activity: activity, notchWidth: nil)
-                .id(activity.id)
-                .transition(.blurReplace)
+        Group {
+            if DisplayOptions.usesGlass {
+                content
+                    .padding(.leading, 3)
+                    .padding(.trailing, 10)
+                    .frame(width: NotchTheme.GlassPiece.bubble.width, height: NotchTheme.GlassPiece.bubble.height)
+                    .notchGlass(in: Capsule())
+                    .contentShape(Capsule())
+            } else {
+                let metrics = model.metrics(for: .split)
+                let shape = NotchShape(ear: metrics.ear, bottom: metrics.bottom)
+                content
+                    .padding(.horizontal, 6)
+                    .frame(width: NotchLayout.splitWing, height: metrics.size.height)
+                    .padding(.horizontal, metrics.ear)
+                    .background(shape.fill(NotchTheme.notch))
+                    .contentShape(shape)
+            }
         }
-        .frame(width: Layout.minimalWidth + 2 * NotchMode.split.topRadius,
-               height: model.geometry.notchSize.height)
-        .clipShape(shape)
-        .contentShape(shape)
-        .onTapGesture {
-            withAnimation(NotchAnimation.open) { model.expand(tab: activity.tab) }
-        }
+        .onTapGesture { model.expand(tab: activity.tab) }
+    }
+
+    private var content: some View {
+        CompactView(activity: activity, slot: .bubble)
+            .id(activity.id)
+            .transition(.notchContent)
     }
 }

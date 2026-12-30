@@ -41,9 +41,9 @@ final class NotchWindowController {
 
     init(model: NotchModel) {
         self.model = model
-        panel = NotchPanel(contentRect: NSRect(origin: .zero, size: Layout.windowSize))
+        panel = NotchPanel(contentRect: NSRect(origin: .zero, size: NotchLayout.windowSize))
         let host = NotchHostingView(rootView: NotchRootView().environmentObject(model))
-        host.frame = NSRect(origin: .zero, size: Layout.windowSize)
+        host.frame = NSRect(origin: .zero, size: NotchLayout.windowSize)
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
     }
@@ -92,7 +92,7 @@ final class NotchWindowController {
         guard let screen = NotchGeometry.preferredScreen() else { return }
         let geometry = NotchGeometry(screen: screen)
         model.geometry = geometry
-        let size = Layout.windowSize
+        let size = NotchLayout.windowSize
         panel.setFrame(NSRect(x: geometry.centerX - size.width / 2,
                               y: geometry.top - size.height,
                               width: size.width, height: size.height),
@@ -103,19 +103,12 @@ final class NotchWindowController {
     private func hotRect() -> NSRect {
         let g = model.geometry
         let mode = model.mode
-        var span = model.hotSpan(for: mode)
-        var height = model.shapeSize.height
-        if mode == .idle {
-            // Make the idle notch a slightly bigger target.
-            span = (span.lowerBound - 8)...(span.upperBound + 8)
-            height += 4
-        }
+        var area = model.hotArea(for: mode)
+        // Make the idle notch a slightly bigger target.
+        if mode == .idle { area = CGRect(x: area.minX - 8, y: 0, width: area.width + 16, height: area.height + 4) }
         // A little slack below so the expanded panel doesn't close at the edge.
-        let slack: CGFloat = mode == .expanded ? 8 : 0
-        return NSRect(x: g.centerX + span.lowerBound,
-                      y: g.top - height - slack,
-                      width: span.upperBound - span.lowerBound,
-                      height: height + slack)
+        if mode == .expanded { area.size.height += 8 }
+        return NSRect(x: g.centerX + area.minX, y: g.top - area.height, width: area.width, height: area.height)
     }
 
     private func pointerMoved() {
@@ -130,22 +123,18 @@ final class NotchWindowController {
             let delay = Settings.shared.hoverDelay
             hoverTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(delay))
-                guard let self, !Task.isCancelled, self.model.isHovering else { return }
+                guard let self, !Task.isCancelled, self.model.isHovering, !self.model.isExpanded else { return }
+                // Opening the panel would pull the banner's buttons out from under the pointer.
+                if let banner = self.model.banner, banner.ask != nil || banner.action != nil { return }
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                withAnimation(NotchAnimation.open) { self.model.expand() }
+                self.model.expand()
             }
         } else if model.isExpanded {
             hoverTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(350))
                 guard let self, !Task.isCancelled, !self.model.isHovering else { return }
-                withAnimation(NotchAnimation.close) { self.model.collapse() }
+                self.model.collapse()
             }
         }
     }
-}
-
-enum NotchAnimation {
-    static let open = Animation.spring(response: 0.42, dampingFraction: 0.74)
-    static let close = Animation.spring(response: 0.38, dampingFraction: 0.86)
-    static let morph = Animation.spring(response: 0.45, dampingFraction: 0.78)
 }

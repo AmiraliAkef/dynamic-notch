@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ClockTimerWatcher.shared.start()
         BatteryMonitor.shared.start()
         BluetoothMonitor.shared.start()
+        HIDDeviceMonitor.shared.start()
+        AirPodsProximityMonitor.shared.start()
         CaffeinateController.shared.start()
         StatusBeacon.shared.start()
 
@@ -51,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case Settings.Key.media:
             on ? NowPlayingStore.shared.start() : NowPlayingStore.shared.stop()
         case Settings.Key.splitActivities:
-            withAnimation(NotchAnimation.morph) { NotchModel.shared.objectWillChange.send() }
+            NotchModel.shared.objectWillChange.send()
         case Settings.Key.liveVisualizer:
             let info = NowPlayingStore.shared.info
             on ? AudioVisualizer.shared.update(playing: info.isPlaying, bundleID: info.bundleID)

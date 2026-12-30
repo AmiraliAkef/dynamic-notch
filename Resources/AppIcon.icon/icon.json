@@ -1,18 +1,39 @@
 {
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [ "srgb:1.00000,1.00000,1.00000,1.00000", "srgb:0.83529,0.85098,0.87843,1.00000" ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [ "srgb:0.29020,0.29412,0.31373,1.00000", "srgb:0.11373,0.11373,0.12549,1.00000" ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    }
+  ],
   "groups" : [
     {
       "layers" : [
         {
-          "glass" : false,
-          "image-name" : "AppIcon.png",
-          "image-name-specializations" : [
-            { "appearance" : "dark", "value" : "AppIcon-Dark.png" },
-            { "appearance" : "tinted", "value" : "AppIcon-Tinted.png" }
+          "fill-specializations" : [
+            { "appearance" : "tinted", "value" : { "solid" : "srgb:1.00000,1.00000,1.00000,1.00000" } }
           ],
-          "name" : "Artwork"
+          "glass" : true,
+          "image-name" : "layer-2-dot.svg",
+          "name" : "Dot"
         }
       ],
       "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [
+        { "glass" : false, "image-name" : "layer-1-notch.svg", "name" : "Notch" }
+      ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
       "translucency" : { "enabled" : false, "value" : 0.5 }
     }
   ],

@@ -15,9 +15,13 @@ mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 cp $BIN/DynamicNotch $BIN/notch $APP/Contents/MacOS/
 cp hooks/notch.zsh $APP/Contents/Resources/
 
+# Product pictures for devices macOS has no art for, named <vendorID>-<productID>.png.
+mkdir -p $APP/Contents/Resources/DeviceImages
+for image in Resources/DeviceImages/*.(png|heic|jpg|tiff)(N); do cp $image $APP/Contents/Resources/DeviceImages/; done
+
 # App icon. macOS 26+ reads the Icon Composer icon (default, dark and tinted
 # appearances) from Assets.car; older systems use the classic .icns made from
-# the hand-drawn icon set. Regenerate the .icon with scripts/make-app-icon.sh.
+# the classic icon set. Regenerate both with scripts/make-app-icon.sh.
 ICONWORK=$(mktemp -d)
 xcrun actool $PWD/Resources/AppIcon.icon --compile $ICONWORK --platform macosx --minimum-deployment-target 14.0 \
   --app-icon AppIcon --include-all-app-icons --output-partial-info-plist $ICONWORK/partial.plist >/dev/null

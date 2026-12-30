@@ -10,14 +10,27 @@ struct AgentActivityAttributes: ActivityAttributes {
         var connected: Bool
         /// When the phone last heard from the Mac.
         var updatedAt: Date
-        /// The Claude Code permission request to answer, if any.
+        /// The Claude Code request to answer, if any.
         var prompt: PermissionPrompt? = nil
+
+        /// Leaves out what the Live Activity never shows, such as a question's
+        /// text and the names of subagents. It also keeps this far below the
+        /// 4 KB limit for a Live Activity's state.
+        init(status: AgentStatus, connected: Bool, updatedAt: Date, prompt: PermissionPrompt? = nil) {
+            self.status = status
+            for index in status.agents.indices { self.status.agents[index].subagents = nil }
+            self.connected = connected
+            self.updatedAt = updatedAt
+            self.prompt = prompt
+            self.prompt?.note = nil
+            self.prompt?.options = nil
+            if prompt?.kind != .permission { self.prompt?.detail = "" }
+        }
     }
 }
 
-/// The indicator dot: orange while agents work (like the mic dot), red when one
-/// is waiting for you, grey when everything is idle or the Mac is gone.
-enum Indicator {
+/// What the activity says, in one word.
+enum AgentPhase {
     case working, waiting, idle, offline
 
     init(_ state: AgentActivityAttributes.ContentState, isStale: Bool = false) {
@@ -31,40 +44,19 @@ enum Indicator {
             self = .idle
         }
     }
-
-    var color: Color {
-        switch self {
-        case .working: .orange
-        case .waiting: .red
-        case .idle: .gray
-        case .offline: .gray.opacity(0.5)
-        }
-    }
-}
-
-struct IndicatorDot: View {
-    var indicator: Indicator
-    var size: CGFloat = 8
-
-    var body: some View {
-        let glows = indicator == .working || indicator == .waiting
-        Circle()
-            .fill(indicator.color)
-            .frame(width: size, height: size)
-            .shadow(color: glows ? indicator.color.opacity(0.9) : .clear, radius: size * 0.45)
-            // Clear space around the dot so the Dynamic Island doesn't clip the glow.
-            .frame(width: size * 3.5, height: size * 3.5)
-    }
 }
 
 extension AgentActivityAttributes.ContentState {
     static let placeholder = Self(status: .idle, connected: false, updatedAt: .now)
 
-    func headline(isStale: Bool) -> String {
-        if !connected || isStale { return "Mac out of range" }
-        if let prompt { return "\(prompt.project) needs permission" }
-        return status.headline
+    /// The project Claude is blocked in, whether or not it can be answered here.
+    var waitingProject: String? {
+        prompt?.project ?? status.agents.first { $0.state == .waiting }?.project
     }
+
+    /// Whether Claude's mark is orange: something is running, even if another
+    /// agent is waiting.
+    func isWorking(_ phase: AgentPhase) -> Bool { phase != .offline && status.workingCount > 0 }
 
     /// The request to show, if it can still be answered from here.
     func answerablePrompt(isStale: Bool) -> PermissionPrompt? {
@@ -73,9 +65,4 @@ extension AgentActivityAttributes.ContentState {
 
     /// Requests waiting besides the one shown.
     var morePrompts: Int { max(0, (status.pendingRequests ?? 0) - 1) }
-}
-
-extension Color {
-    /// Claude's orange, for the Allow button.
-    static let claude = Color(red: 0.85, green: 0.47, blue: 0.34)
 }

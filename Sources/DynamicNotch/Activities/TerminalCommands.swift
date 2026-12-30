@@ -148,14 +148,14 @@ final class TerminalStore: ObservableObject {
     private func finished(_ command: RunningCommand, exit: Int, in session: TerminalSession) {
         let ok = exit == 0
         model.show(Banner(icon: .symbol(ok ? "checkmark.circle.fill" : "xmark.circle.fill"),
-                          tint: ok ? .green : .red,
+                          tint: ok ? NotchTheme.textPrimary : NotchTheme.problem,
                           title: shortCommand(command.command),
                           subtitle: ok ? "Finished" : "Failed with exit code \(exit)",
                           trailing: formatDuration(command.duration),
                           duration: 5,
                           tab: .terminal,
                           openBundle: session.hostBundle,
-                          shakes: !ok))
+                          attention: ok ? nil : .shake))
     }
 
     /// Used by the showcase: a command that has been running for `ranFor`

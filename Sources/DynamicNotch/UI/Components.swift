@@ -1,14 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Claude's starburst mark, drawn as rounded rays.
+/// Claude's starburst mark, drawn as rounded rays: orange while Claude is
+/// working, otherwise white.
 struct ClaudeMark: View {
-    var color: Color = .claude
-    /// Spins slowly while Claude is working.
-    var spinning = false
+    var working = false
+    /// Turns slowly while working.
+    var spins = true
 
     var body: some View {
-        if spinning {
+        let color = working ? NotchTheme.claude : NotchTheme.textPrimary
+        if working && spins && !DisplayOptions.reduceMotion {
             SpinningClaudeMark(color: NSColor(color))
         } else {
             Canvas { ctx, size in
@@ -157,7 +159,7 @@ final class WaveformView: NSView {
     }
 
     private func updateLink() {
-        if playing, window != nil, link == nil {
+        if playing, !DisplayOptions.reduceMotion, window != nil, link == nil {
             let link = displayLink(target: self, selector: #selector(tick))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
             link.add(to: .main, forMode: .common)
@@ -193,22 +195,6 @@ final class WaveformView: NSView {
     }
 }
 
-struct ProgressRing: View {
-    var progress: Double
-    var color: Color
-    var lineWidth: CGFloat = 2.5
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(color.opacity(0.25), lineWidth: lineWidth)
-            Circle()
-                .trim(from: 0, to: max(0, min(1, progress)))
-                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-    }
-}
-
 struct AppIcon: View {
     var bundleID: String?
     var size: CGFloat
@@ -234,10 +220,13 @@ struct BannerIconView: View {
         switch icon {
         case .symbol(let name):
             Image(systemName: name)
-                .font(.system(size: size * 0.62, weight: .semibold))
+                .font(.system(size: size * 0.72, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
+        case .hand:
+            ClaudeHand(style: .disc)
         case .claude:
+            // Finished, or set up: nothing is running.
             ClaudeMark().frame(width: size * 0.82, height: size * 0.82).frame(width: size, height: size)
         case .app(let bundle):
             AppIcon(bundleID: bundle, size: size)
@@ -249,20 +238,26 @@ struct BannerIconView: View {
     }
 }
 
-/// Pulsing dot for "needs attention".
-struct PulseDot: View {
-    var color: Color
-    @State private var on = false
+/// A product image (no rounded clip, product shots have their own shape),
+/// or a large symbol when there is no image for the device.
+struct DeviceImageView: View {
+    var icon: Banner.Icon
+    var size: CGFloat
 
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 8, height: 8)
-            .scaleEffect(on ? 1.25 : 0.8)
-            .opacity(on ? 1 : 0.5)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { on = true }
-            }
+        switch icon {
+        case .image(let image):
+            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: 52, weight: .regular))
+                .minimumScaleFactor(0.5)
+                .foregroundStyle(NotchTheme.textPrimary)
+                .frame(width: size, height: size)
+        default:
+            BannerIconView(icon: icon, tint: NotchTheme.textPrimary, size: size)
+        }
     }
 }
 
@@ -284,7 +279,7 @@ struct WorkingDots: NSViewRepresentable {
             fade.beginTime = CACurrentMediaTime() + Double(i) * 0.18
             fade.fillMode = .backwards
             fade.isRemovedOnCompletion = false
-            dot.add(fade, forKey: "fade")
+            if !DisplayOptions.reduceMotion { dot.add(fade, forKey: "fade") }
             view.layer?.addSublayer(dot)
             return dot
         }
@@ -308,56 +303,62 @@ struct WorkingDots: NSViewRepresentable {
     }
 }
 
-/// Small round icon button used in the expanded panel.
-struct NotchButton: View {
-    var symbol: String
-    var size: CGFloat = 15
-    var prominent = false
-    var action: () -> Void
-    @State private var hovering = false
+/// A device's battery: a ring with its letter (or a bolt), then the percentage.
+struct BatteryGauge: View {
+    var gauge: Banner.Gauge
+
+    private var color: Color {
+        if gauge.charging { return NotchTheme.power }
+        return gauge.percent <= 20 ? NotchTheme.problem : NotchTheme.textPrimary
+    }
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: size * 2.1, height: size * 2.1)
-                .background(Circle().fill(.white.opacity(prominent ? 0.18 : (hovering ? 0.12 : 0))))
-                .contentShape(Circle())
+        HStack(spacing: 7) {
+            NotchRing(progress: Double(gauge.percent) / 100, size: 24, lineWidth: 3, tint: color) {
+                if gauge.charging {
+                    Image(systemName: "bolt.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(color)
+                } else if !gauge.label.isEmpty {
+                    Text(gauge.label.prefix(1)).font(.system(size: 11, weight: .bold, design: .rounded))
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(gauge.percent)%").font(NotchTheme.Fonts.value)
+                if !gauge.label.isEmpty {
+                    Text(gauge.label).font(NotchTheme.Fonts.caption).foregroundStyle(NotchTheme.textSecondary)
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(gauge.label.isEmpty ? "Battery" : gauge.label) \(gauge.percent) percent\(gauge.charging ? ", charging" : "")")
     }
 }
 
-/// Capsule button with a label, e.g. "Stop" or "5 min".
-struct PillButton: View {
-    var title: String
-    var tint: Color = .white
-    var filled = false
-    var action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(filled ? .black : tint)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(filled ? tint : tint.opacity(hovering ? 0.25 : 0.15)))
-                .contentShape(Capsule())
+/// White arc that turns while a command runs (Core Animation, no per-frame work).
+struct Spinner: NSViewRepresentable {
+    func makeNSView(context: Context) -> LayerView {
+        let view = LayerView()
+        let arc = CAShapeLayer()
+        arc.fillColor = nil
+        arc.strokeColor = NSColor.white.cgColor
+        arc.lineWidth = 2
+        arc.lineCap = .round
+        arc.strokeEnd = 0.7
+        view.layer?.addSublayer(arc)
+        view.onLayout = { bounds in
+            arc.frame = bounds
+            arc.path = CGPath(ellipseIn: bounds.insetBy(dx: 1, dy: 1), transform: nil)
+            if arc.animation(forKey: "spin") == nil, !DisplayOptions.reduceMotion {
+                let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+                spin.fromValue = 0
+                spin.toValue = -2 * Double.pi
+                spin.duration = 1
+                spin.repeatCount = .infinity
+                spin.isRemovedOnCompletion = false
+                arc.add(spin, forKey: "spin")
+            }
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        return view
     }
-}
 
-/// Side-to-side shake, driven by an incrementing counter.
-struct Shake: GeometryEffect {
-    var animatableData: CGFloat
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(translationX: 5 * sin(animatableData * .pi * 4), y: 0))
-    }
+    func updateNSView(_ view: LayerView, context: Context) {}
 }

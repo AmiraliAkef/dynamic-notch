@@ -10,20 +10,54 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var subscriptions: Set<AnyCancellable> = []
 
     func install() {
-        // A cup replaces the capsule while Caffeinated mode keeps the Mac awake.
+        // The notch, with a dot while Claude is waiting, or a cup while
+        // Caffeinated mode keeps the Mac awake. Waiting wins.
         CaffeinateController.shared.$isOn
-            .sink { [weak self] on in self?.setIcon(caffeinated: on) }
+            .combineLatest(ClaudeStore.shared.$sessions.map { $0.contains { $0.state == .waiting } })
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] on, waiting in self?.setIcon(caffeinated: on, waiting: waiting) }
             .store(in: &subscriptions)
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
     }
 
-    private func setIcon(caffeinated: Bool) {
+    private func setIcon(caffeinated: Bool, waiting: Bool) {
         guard let button = item.button else { return }
-        button.image = NSImage(systemSymbolName: caffeinated ? "cup.and.saucer.fill" : "capsule.fill",
-                               accessibilityDescription: caffeinated ? "Dynamic Notch (Caffeinated)" : "Dynamic Notch")
-        button.image?.isTemplate = true
+        let image = caffeinated && !waiting
+            ? NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: nil)
+            : Self.notchImage(waiting: waiting)
+        image?.accessibilityDescription = waiting ? "Dynamic Notch, Claude needs you"
+            : caffeinated ? "Dynamic Notch, Caffeinated" : "Dynamic Notch"
+        image?.isTemplate = true
+        button.image = image
+    }
+
+    /// The app icon's notch, with its dot below while Claude is waiting.
+    private static func notchImage(waiting: Bool) -> NSImage {
+        NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            // Without the dot, the notch is a little taller and centered.
+            let top: CGFloat = waiting ? 1.5 : 3, drop: CGFloat = waiting ? 4.9 : 5.6
+            let bend = top + drop, base = bend + 3.4
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: 2.2, y: top))
+            path.curve(to: NSPoint(x: 3.6, y: top + 1.4), controlPoint1: NSPoint(x: 3.2, y: top),
+                       controlPoint2: NSPoint(x: 3.6, y: top + 0.5))
+            path.line(to: NSPoint(x: 3.6, y: bend))
+            path.curve(to: NSPoint(x: 6.9, y: base), controlPoint1: NSPoint(x: 3.6, y: bend + 2.2),
+                       controlPoint2: NSPoint(x: 4.9, y: base))
+            path.line(to: NSPoint(x: 11.1, y: base))
+            path.curve(to: NSPoint(x: 14.4, y: bend), controlPoint1: NSPoint(x: 13.1, y: base),
+                       controlPoint2: NSPoint(x: 14.4, y: bend + 2.2))
+            path.line(to: NSPoint(x: 14.4, y: top + 1.4))
+            path.curve(to: NSPoint(x: 15.8, y: top), controlPoint1: NSPoint(x: 14.4, y: top + 0.5),
+                       controlPoint2: NSPoint(x: 14.8, y: top))
+            path.close()
+            if waiting { path.appendOval(in: NSRect(x: 6.4, y: 11.6, width: 5.2, height: 5.2)) }
+            NSColor.black.setFill()
+            path.fill()
+            return true
+        }
     }
 
     // Rebuilt on open so checkmarks reflect current state.
@@ -58,6 +92,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(toggle("Expand on hover", settings.hoverToExpand) {
             settings.set(Settings.Key.hoverToExpand, !settings.hoverToExpand)
         })
+        menu.addItem(toggle("Answer Claude Code requests in the notch", settings.bool(Settings.Key.notchPermissions)) {
+            settings.set(Settings.Key.notchPermissions, !settings.bool(Settings.Key.notchPermissions))
+        })
         let delays = NSMenu()
         for (title, value) in [("Instant", 0.0), ("Short", 0.15), ("Long", 0.5)] {
             delays.addItem(toggle(title, abs(settings.hoverDelay - value) < 0.01) {
@@ -83,7 +120,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         addPhoneItems(to: menu)
 
         menu.addItem(.separator())
-        menu.addItem(action(Installer.claudeHooksInstalled ? "Reinstall Claude Code hooks" : "Install Claude Code hooks…") {
+        menu.addItem(action(Installer.claudeHooksNeedUpdate ? "Update Claude Code hooks"
+                                : Installer.claudeHooksInstalled ? "Reinstall Claude Code hooks" : "Install Claude Code hooks…") {
             Installer.installClaudeHooks()
         })
         menu.addItem(action(Installer.shellHookInstalled ? "Update shell integration" : "Install shell integration (zsh)") {
@@ -117,8 +155,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         demo.addItem(action("Claude Code session") { Demo.claude() })
         demo.addItem(action("Finished command") { Demo.terminal() })
         demo.addItem(action("Banner") {
-            NotchModel.shared.show(Banner(icon: .symbol("sparkles"), tint: .yellow, title: "Hello from the notch",
+            NotchModel.shared.show(Banner(icon: .symbol("sparkles"), title: "Hello from the notch",
                                           subtitle: "This is a banner", duration: 3))
+        })
+        demo.addItem(action("Device connected") { NotchModel.shared.show(Demo.deviceCard()) })
+        demo.addItem(action("Charger connected") {
+            var battery = BatteryMonitor.shared.state ?? BatteryState(percent: 64, onAC: true, isCharging: true)
+            battery.onAC = true
+            battery.isCharging = battery.percent < 100
+            NotchModel.shared.show(battery.banner)
         })
         let demoItem = NSMenuItem(title: "Try it", action: nil, keyEquivalent: "")
         demoItem.submenu = demo
@@ -175,10 +220,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(toggle("    Answer permission requests on iPhone", settings.bool(Settings.Key.phonePermissions)) {
                 settings.set(Settings.Key.phonePermissions, !settings.bool(Settings.Key.phonePermissions))
             })
-            if settings.bool(Settings.Key.phonePermissions) && Installer.claudeHooksInstalled
-                && !Installer.claudePermissionHookInstalled {
-                menu.addItem(action("    Update Claude Code hooks to answer on iPhone") { Installer.installClaudeHooks() })
-            }
             menu.addItem(action("    Pair iPhone…") { beacon.showPairing() })
         }
     }
@@ -204,6 +245,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 /// Fake events for trying the notch without setting anything up.
 @MainActor
 enum Demo {
+    /// An AirPods Pro card with made-up battery levels, using macOS's own
+    /// product image for that model (vendor 76 = Apple, product 8231).
+    static func deviceCard() -> Banner {
+        let image = DeviceImages.icon(vendor: 76, product: 8231, kind: .earbuds)
+        return Banner(icon: image, title: "AirPods Pro", subtitle: "Connected", duration: 4,
+                      card: Banner.Card(image: image, gauges: [Banner.Gauge(label: "Left", percent: 82),
+                                                               Banner.Gauge(label: "Right", percent: 80),
+                                                               Banner.Gauge(label: "Case", percent: 45,
+                                                                            charging: true)]))
+    }
+
     static func claude() {
         let session = "demo-\(Int.random(in: 1000...9999))"
         let base: [String: Any] = ["kind": "claude", "session": session, "cwd": NSHomeDirectory() + "/demo-project"]
@@ -245,7 +297,7 @@ enum Demo {
             }
             func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
-            model.show(Banner(icon: .symbol("sparkles"), tint: .yellow, title: "Dynamic Notch",
+            model.show(Banner(icon: .symbol("sparkles"), title: "Dynamic Notch",
                               subtitle: "Here's everything it does", duration: 3))
             await wait(2)
 
@@ -265,14 +317,11 @@ enum Demo {
 
             // System banners.
             if let battery = BatteryMonitor.shared.state {
-                model.show(Banner(icon: .symbol(battery.symbol), tint: battery.onAC ? .green : .white,
-                                  title: battery.onAC ? "Charging" : "On battery",
-                                  trailing: "\(battery.percent)%", duration: 2.5))
-                await wait(3)
+                model.show(battery.banner)
+                await wait(3.5)
             }
-            model.show(Banner(icon: .symbol("airpodspro"), tint: .blue, title: "AirPods Pro",
-                              subtitle: "Connected", duration: 3))
-            await wait(3.5)
+            model.show(deviceCard())
+            await wait(4.5)
 
             // A second session asks for permission; answer it on the iPhone.
             claude(api, "api-server", ["event": "UserPromptSubmit"])
@@ -283,14 +332,14 @@ enum Demo {
             claude(api, "api-server", ["event": "Notification", "notificationType": "permission_prompt",
                                        "message": "Claude needs your permission to use Bash"])
             await wait(5.5)
-            model.show(Banner(icon: .symbol("cup.and.saucer.fill"), tint: .orange, title: "Caffeinated mode",
+            model.show(Banner(icon: .symbol("cup.and.saucer.fill"), title: "Caffeinated mode",
                               subtitle: "Keeps working with the lid closed", duration: 3))
             await wait(3.5)
 
             // Open the notch on the Claude sessions.
-            withAnimation(NotchAnimation.open) { model.expand(tab: .claude) }
+            model.expand(tab: .claude)
             await wait(6)
-            withAnimation(NotchAnimation.close) { model.collapse() }
+            model.collapse()
             await wait(2)
 
             // Wrap up: the build passes, both sessions finish.

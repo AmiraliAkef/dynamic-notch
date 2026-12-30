@@ -37,8 +37,12 @@ func hostInfo() -> NotchMessage {
 /// Identifies a tool call across its PermissionRequest and PostToolUse
 /// events (Claude Code doesn't pass a tool_use_id to PermissionRequest).
 func toolFingerprint(_ event: [String: Any]) -> String {
-    var text = event["tool_name"] as? String ?? ""
-    if let input = event["tool_input"], JSONSerialization.isValidJSONObject(input),
+    let tool = event["tool_name"] as? String ?? ""
+    var text = tool
+    var input = event["tool_input"]
+    // Once answered, a question's input also has the answers.
+    if tool == "AskUserQuestion" { input = (input as? [String: Any])?["questions"] }
+    if let input, JSONSerialization.isValidJSONObject(input),
        let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]) {
         text += "\n" + String(decoding: data, as: UTF8.self)
     }
@@ -80,6 +84,17 @@ func permissionSummary(tool: String, input: [String: Any], cwd: String) -> (deta
     }
 }
 
+/// What the app needs to know about the event, whatever it is.
+func baseMessage(_ event: [String: Any]) -> NotchMessage {
+    var message = hostInfo()
+    // `agent_id` is only there for events from inside a subagent, and for its start and stop.
+    for (from, to) in [("session_id", "session"), ("cwd", "cwd"), ("tool_name", "tool"),
+                       ("agent_id", "agent"), ("agent_type", "agentType")] {
+        if let value = event[from] as? String, !value.isEmpty { message[to] = value }
+    }
+    return message
+}
+
 /// PermissionRequest: asks the app to show the request on the iPhone and
 /// waits for the answer. Claude Code shows its usual prompt in the terminal
 /// meanwhile, so answering there still works; the app then lets this go.
@@ -87,22 +102,29 @@ func permissionSummary(tool: String, input: [String: Any], cwd: String) -> (deta
 /// there's no answer.
 func answerPermission(_ event: [String: Any]) -> Never {
     let tool = event["tool_name"] as? String ?? ""
-    // These need a typed answer (updatedInput), which the phone can't give.
-    guard !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { exit(0) }
-    let cwd = event["cwd"] as? String ?? ""
+    guard !tool.isEmpty else { exit(0) }
+    let input = event["tool_input"] as? [String: Any] ?? [:]
+    var message = baseMessage(event)
+    if tool == "ExitPlanMode" {
+        // A plan is reviewed in the terminal, so the app only announces it.
+        message["kind"] = "claude"
+        message["event"] = "PermissionRequest"
+        message["detail"] = String((input["plan"] as? String ?? "").prefix(500))
+        send(message)
+    }
+    let isQuestion = tool == "AskUserQuestion"
     let suggestions = event["permission_suggestions"] as? [Any] ?? []
-    let (detail, note) = permissionSummary(tool: tool, input: event["tool_input"] as? [String: Any] ?? [:], cwd: cwd)
-
-    var message = hostInfo()
     message["kind"] = "permission"
     message["reply"] = true
-    message["session"] = event["session_id"] as? String ?? ""
-    message["cwd"] = cwd
-    message["tool"] = tool
-    message["detail"] = String(detail.prefix(2000))
-    if let note { message["note"] = String(note.prefix(300)) }
     message["fingerprint"] = toolFingerprint(event)
-    message["canAlwaysAllow"] = !suggestions.isEmpty
+    if isQuestion {
+        message["questions"] = input["questions"]
+    } else {
+        let (detail, note) = permissionSummary(tool: tool, input: input, cwd: event["cwd"] as? String ?? "")
+        message["detail"] = String(detail.prefix(2000))
+        if let note { message["note"] = String(note.prefix(300)) }
+        message["canAlwaysAllow"] = !suggestions.isEmpty
+    }
 
     // Claude Code's hook timeout is 600 s (set by the installer).
     guard let reply = NotchClient.request(message, timeout: 585),
@@ -110,6 +132,13 @@ func answerPermission(_ event: [String: Any]) -> Never {
 
     var result: [String: Any]
     switch decision {
+    case "answer" where isQuestion:
+        guard let answers = reply["answers"] as? [String: String] else { exit(0) }
+        // This replaces the whole input, so it needs the questions as they were.
+        result = ["behavior": "allow", "updatedInput": input.merging(["answers": answers]) { $1 }]
+    // Allowing a question without an answer would skip it.
+    case _ where isQuestion:
+        exit(0)
     case "allow":
         result = ["behavior": "allow"]
     case "always":
@@ -175,15 +204,31 @@ case "claude-hook":
     if event["hook_event_name"] as? String == "PermissionRequest" {
         answerPermission(event)
     }
-    var message = hostInfo()
+    let name = event["hook_event_name"] as? String ?? "unknown"
+    var message = baseMessage(event)
     message["kind"] = "claude"
-    message["event"] = event["hook_event_name"] ?? "unknown"
-    for (from, to) in [("session_id", "session"), ("cwd", "cwd"), ("message", "message"),
-                       ("notification_type", "notificationType"), ("tool_name", "tool"), ("prompt", "prompt")] {
+    message["event"] = name
+    for (from, to) in [("message", "message"), ("notification_type", "notificationType"), ("prompt", "prompt")] {
         if let value = event[from] as? String { message[to] = value }
     }
-    if event["hook_event_name"] as? String == "PostToolUse" {
+    if name == "PostToolUse" {
         message["fingerprint"] = toolFingerprint(event)
+    }
+    if ["PreToolUse", "PostToolUse"].contains(name), ["Agent", "Task"].contains(event["tool_name"] as? String) {
+        // Matches a subagent to the task it was given.
+        let input = event["tool_input"] as? [String: Any] ?? [:]
+        let result = event["tool_response"] as? [String: Any] ?? [:]
+        message["toolUse"] = event["tool_use_id"] as? String
+        message["description"] = result["description"] as? String ?? input["description"] as? String
+        message["subagentType"] = input["subagent_type"] as? String
+        message["launched"] = result["agentId"] as? String
+        message["launchStatus"] = result["status"] as? String
+    }
+    if let tasks = event["background_tasks"] as? [[String: Any]] {
+        // An empty list also says something: nothing is running.
+        message["backgroundTasks"] = tasks.filter { $0["type"] as? String == "subagent" }.map { task in
+            task.filter { ["id", "type", "status", "description", "agent_type"].contains($0.key) && $0.value is String }
+        }
     }
     send(message)
 

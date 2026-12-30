@@ -31,7 +31,12 @@ final class StatusBeacon: NSObject, ObservableObject {
     private var manager: CBPeripheralManager?
     private var characteristic: CBMutableCharacteristic?
     private var centrals: [UUID: CBCentral] = [:]
-    private var lastValue = Data()
+    /// The last status sent, in full and without details, and when; see `publish`.
+    private var lastStatus: AgentStatus?
+    private var lastEssential: AgentStatus?
+    private var lastSentAt = Date.distantPast
+    private var detailTask: Task<Void, Never>?
+    private static let detailInterval: TimeInterval = 10
     /// Sealed value served to plain reads; reused across long-read offsets.
     private var readValue = Data()
     /// Same, for the permission request characteristic.
@@ -113,26 +118,50 @@ final class StatusBeacon: NSObject, ObservableObject {
     // MARK: Status
 
     func currentStatus() -> AgentStatus {
-        let busy = ClaudeStore.shared.sessions.filter { $0.state != .idle }.map {
-            AgentStatus.Agent(project: $0.project, state: $0.state == .waiting ? .waiting : .working, since: $0.since)
-        }
+        let busy = ClaudeStore.shared.sessions.filter { $0.state != .idle }.map(\.agentStatus)
+        let finished = ClaudeStore.shared.sessions.filter { $0.state == .idle && $0.lastTurn != nil }
+            .max { $0.since < $1.since }
+            .map { AgentStatus.Finished(project: $0.project, at: $0.since, turn: $0.lastTurn) }
         let battery = BatteryMonitor.shared.state
-        let requests = PermissionStore.shared.requests
+        let requests = PermissionStore.shared.phoneRequests
         return AgentStatus(agents: busy, caffeinated: CaffeinateController.shared.isOn,
                            canCaffeinate: CaffeinateController.shared.isSetUp,
                            battery: battery?.percent, charging: battery?.onAC ?? false,
                            pendingRequest: requests.first?.prompt.id,
-                           pendingRequests: requests.isEmpty ? nil : requests.count)
+                           pendingRequests: requests.isEmpty ? nil : requests.count,
+                           lastFinished: finished)
     }
 
     /// Sends the current status to subscribed phones.
     private func publish(force: Bool = false) {
         guard let manager, let characteristic, manager.state == .poweredOn else { return }
         let maxLength = centrals.values.map(\.maximumUpdateValueLength).min() ?? 512
-        let plain = currentStatus().encoded(maxLength: maxLength - AgentLink.sealOverhead)
+        let status = currentStatus()
+        let plain = status.encoded(maxLength: maxLength - AgentLink.sealOverhead)
+        var undated = status
+        undated.sentAt = .distantPast
         // Heartbeats resend unchanged content so the phone knows the Mac is still there.
-        guard force || plain != lastValue, !centrals.isEmpty else { return }
-        lastValue = plain
+        guard force || undated != lastStatus, !centrals.isEmpty else { return }
+        // Every value wakes the phone, so when only the tool names or the
+        // subagents changed, send at most one every few seconds.
+        var essential = undated.withoutDetails
+        for index in essential.agents.indices {
+            essential.agents[index].subagents = nil
+            essential.agents[index].subagentCount = nil
+        }
+        if !force, essential == lastEssential, Date.now.timeIntervalSince(lastSentAt) < Self.detailInterval {
+            if detailTask == nil {
+                detailTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(Self.detailInterval))
+                    self.detailTask = nil
+                    self.publish()
+                }
+            }
+            return
+        }
+        lastEssential = essential
+        lastSentAt = .now
+        lastStatus = undated
         guard let value = AgentLink.seal(plain, key: key) else { return }
         if !manager.updateValue(value, for: characteristic, onSubscribedCentrals: nil) {
             pending = value
@@ -215,6 +244,15 @@ final class StatusBeacon: NSObject, ObservableObject {
     }
 }
 
+extension ClaudeSession {
+    /// The session as the phone shows it.
+    var agentStatus: AgentStatus.Agent {
+        AgentStatus.Agent(project: project, state: state == .waiting ? .waiting : .working, since: since,
+                          detail: state == .working ? detail : nil,
+                          subagents: subagents.map { .init(name: $0.name, since: $0.since) })
+    }
+}
+
 // CoreBluetooth calls back on the main queue (see `enable`).
 extension StatusBeacon: CBPeripheralManagerDelegate {
     nonisolated func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
@@ -288,13 +326,30 @@ extension StatusBeacon: CBPeripheralManagerDelegate {
         }
     }
 
+    /// Joins the parts of a write that was too long for one packet (iOS then
+    /// sends it as a "long write"). Nil if a part is missing or repeated.
+    nonisolated static func joined(_ parts: [(offset: Int, value: Data?)]) -> Data? {
+        var data = Data()
+        for part in parts.sorted(by: { $0.offset < $1.offset }) {
+            guard let value = part.value, part.offset == data.count, data.count + value.count <= 512 else { return nil }
+            data.append(value)
+        }
+        return data.isEmpty ? nil : data
+    }
+
     /// Commands from the phone. Each must decrypt with the pairing key and be
-    /// newer than the last one accepted.
+    /// newer than the last one accepted. All the requests belong to one write,
+    /// and only the first gets the response.
     nonisolated func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         MainActor.assumeIsolated {
             guard let request = requests.first else { return }
-            guard request.characteristic.uuid == Self.commandUUID, request.offset == 0, let data = request.value,
-                  let command = AgentCommand.open(data, key: key) else {
+            guard requests.allSatisfy({ $0.characteristic.uuid == Self.commandUUID }),
+                  let data = Self.joined(requests.map { ($0.offset, $0.value) }) else {
+                log.error("Rejected an incomplete command")
+                peripheral.respond(to: request, withResult: .invalidOffset)
+                return
+            }
+            guard let command = AgentCommand.open(data, key: key) else {
                 log.error("Rejected a command that didn't decrypt")
                 peripheral.respond(to: request, withResult: .insufficientAuthentication)
                 return
@@ -324,9 +379,13 @@ extension StatusBeacon: CBPeripheralManagerDelegate {
                     return
                 }
                 lastCommandAt = command.sentAt
+                switch PermissionStore.shared.answer(id: id, with: decision, choices: command.choices,
+                                                     text: command.text, from: .phone) {
+                case .accepted: peripheral.respond(to: request, withResult: .success)
                 // Already answered in the terminal, or Claude stopped waiting.
-                let answered = PermissionStore.shared.answer(id: id, with: decision)
-                peripheral.respond(to: request, withResult: answered ? .success : .attributeNotFound)
+                case .gone: peripheral.respond(to: request, withResult: .attributeNotFound)
+                case .invalid: peripheral.respond(to: request, withResult: .requestNotSupported)
+                }
             }
         }
     }
@@ -339,7 +398,7 @@ extension StatusBeacon: CBPeripheralManagerDelegate {
             if request.offset == 0 {
                 if isPermission {
                     // An empty value means nothing is waiting any more.
-                    let plain = PermissionStore.shared.requests.first?.prompt.encoded() ?? Data()
+                    let plain = PermissionStore.shared.phoneRequests.first?.prompt.encoded() ?? Data()
                     requestReadValue = plain.isEmpty ? Data() : AgentLink.seal(plain, key: key) ?? Data()
                 } else {
                     readValue = AgentLink.seal(currentStatus().encoded(), key: key) ?? Data()

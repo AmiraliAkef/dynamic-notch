@@ -53,7 +53,7 @@ final class CaffeinateController: ObservableObject {
                 if await Self.setSleepDisabled(false) {
                     owned = false
                     isOn = false
-                    announce("Caffeinated mode was left on", subtitle: "Normal sleep restored", symbol: "cup.and.saucer")
+                    announce("Caffeinated mode was left on", subtitle: "Normal sleep restored", symbol: "cup.and.saucer", tint: NotchTheme.textPrimary.opacity(0.55))
                 } else {
                     isOn = true
                 }
@@ -95,7 +95,7 @@ final class CaffeinateController: ObservableObject {
         }
         if let battery = BatteryMonitor.shared.state, !battery.onAC, battery.percent < minBattery {
             announce("Battery too low for Caffeinated mode", subtitle: "Plug in your Mac first",
-                     symbol: "battery.25percent", tint: .red)
+                     symbol: "battery.25percent", tint: NotchTheme.problem)
             return
         }
         isBusy = true
@@ -103,7 +103,7 @@ final class CaffeinateController: ObservableObject {
             defer { isBusy = false }
             guard await Self.setSleepDisabled(true) else {
                 announce("Couldn't turn on Caffeinated mode", subtitle: "Try “Set up Caffeinated mode” again",
-                         symbol: "exclamationmark.triangle.fill", tint: .red)
+                         symbol: "exclamationmark.triangle.fill", tint: NotchTheme.problem)
                 return
             }
             owned = true
@@ -124,7 +124,7 @@ final class CaffeinateController: ObservableObject {
             defer { isBusy = false }
             guard await Self.setSleepDisabled(false) else {
                 announce("Couldn't turn off Caffeinated mode", subtitle: "Run: sudo pmset -a disablesleep 0",
-                         symbol: "exclamationmark.triangle.fill", tint: .red)
+                         symbol: "exclamationmark.triangle.fill", tint: NotchTheme.problem)
                 return
             }
             owned = false
@@ -132,7 +132,7 @@ final class CaffeinateController: ObservableObject {
             until = nil
             stopTicking()
             announce("Caffeinated mode off", subtitle: reason ?? "Your Mac will sleep normally",
-                     symbol: "cup.and.saucer")
+                     symbol: "cup.and.saucer", tint: NotchTheme.textPrimary.opacity(0.55))
         }
     }
 
@@ -238,7 +238,7 @@ final class CaffeinateController: ObservableObject {
     func removeSetup() {
         if isOn { turnOff(reason: nil) }
         guard runAsAdmin("/bin/rm -f '\(Self.sudoersPath)'") else { return }
-        announce("Caffeinated mode removed", subtitle: "The sudoers rule was deleted", symbol: "cup.and.saucer")
+        announce("Caffeinated mode removed", subtitle: "The sudoers rule was deleted", symbol: "cup.and.saucer", tint: NotchTheme.textPrimary.opacity(0.55))
     }
 
     private func runAsAdmin(_ shell: String) -> Bool {
@@ -291,7 +291,7 @@ final class CaffeinateController: ObservableObject {
 
     // MARK: UI helpers
 
-    private func announce(_ title: String, subtitle: String?, symbol: String, tint: Color = .orange) {
+    private func announce(_ title: String, subtitle: String?, symbol: String, tint: Color = NotchTheme.textPrimary) {
         NotchModel.shared.show(Banner(icon: .symbol(symbol), tint: tint, title: title, subtitle: subtitle, duration: 3))
     }
 

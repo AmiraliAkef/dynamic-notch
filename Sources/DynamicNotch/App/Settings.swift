@@ -26,6 +26,7 @@ final class Settings: ObservableObject {
             Key.caffeinateMinBattery: 20,
             Key.phoneBeacon: true,
             Key.phonePermissions: true,
+            Key.notchPermissions: true,
         ])
     }
 
@@ -47,6 +48,7 @@ final class Settings: ObservableObject {
         static let caffeinateMinBattery = "caffeinate.minBattery"
         static let phoneBeacon = "phone.beacon"
         static let phonePermissions = "phone.permissions"
+        static let notchPermissions = "notch.permissions"
     }
 
     func bool(_ key: String) -> Bool { defaults.bool(forKey: key) }

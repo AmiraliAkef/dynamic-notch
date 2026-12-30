@@ -25,10 +25,12 @@ struct SetCaffeinatedIntent: LiveActivityIntent {
 }
 
 /// Allow / Deny on a Claude Code permission request, from the Lock Screen or
-/// the Dynamic Island. Runs in the app's process, like the ☕ button.
+/// the Dynamic Island. Questions are only answered in the app. Runs in the app's process, like the ☕ button.
 struct AnswerPermissionIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Answer Permission Request"
     static let description = IntentDescription("Allows or denies what Claude Code asked to do on your Mac.")
+    /// On a locked iPhone, both answers need Face ID or the passcode.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Request")
     var request: Int

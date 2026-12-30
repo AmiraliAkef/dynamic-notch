@@ -7,6 +7,8 @@ struct BatteryState: Equatable {
     var percent: Int
     var onAC: Bool
     var isCharging: Bool
+    /// Minutes until full while charging; nil while macOS is still estimating.
+    var minutesToFull: Int? = nil
 
     static func read() -> BatteryState? {
         guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -18,7 +20,8 @@ struct BatteryState: Equatable {
                   let max = description[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
             return BatteryState(percent: current * 100 / max,
                                 onAC: description[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue,
-                                isCharging: description[kIOPSIsChargingKey] as? Bool ?? false)
+                                isCharging: description[kIOPSIsChargingKey] as? Bool ?? false,
+                                minutesToFull: (description[kIOPSTimeToFullChargeKey] as? Int).flatMap { $0 > 0 ? $0 : nil })
         }
         return nil
     }
@@ -35,8 +38,32 @@ struct BatteryState: Equatable {
     }
 
     var tint: Color {
-        if onAC { return .green }
-        return percent <= 20 ? .red : .white
+        if onAC { return NotchTheme.power }
+        return percent <= 20 ? NotchTheme.problem : NotchTheme.textPrimary
+    }
+
+    /// The tall charger card: this Mac's picture and a battery ring.
+    @MainActor
+    var banner: Banner {
+        let mac: Banner.Icon = NSImage(named: NSImage.computerName).map { .image($0) } ?? .symbol("laptopcomputer")
+        let subtitle: String
+        if !onAC {
+            subtitle = "Power adapter disconnected"
+        } else if percent >= 100 {
+            subtitle = "Fully charged"
+        } else if !isCharging {
+            subtitle = "Charging on hold"
+        } else if let minutes = minutesToFull {
+            subtitle = "Full in " + (minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes) min")
+        } else {
+            subtitle = "Power adapter connected"
+        }
+        return Banner(icon: .symbol(symbol), tint: tint,
+                      title: onAC ? (isCharging ? "Charging" : "Plugged in") : "On battery",
+                      subtitle: subtitle, trailing: "\(percent)%", duration: 3,
+                      card: Banner.Card(image: mac, gauges: [Banner.Gauge(label: "", percent: percent,
+                                                                           charging: onAC)],
+                                        imageLift: 6))
     }
 }
 
@@ -68,21 +95,17 @@ final class BatteryMonitor: ObservableObject {
         guard Settings.shared.bool(Settings.Key.battery), let old else { return }
 
         if new.onAC != old.onAC {
-            NotchModel.shared.show(Banner(icon: .symbol(new.symbol),
-                                          tint: new.onAC ? .green : .white,
-                                          title: new.onAC ? "Charging" : "On battery",
-                                          trailing: "\(new.percent)%",
-                                          duration: 2.5))
+            NotchModel.shared.show(new.banner)
             warnedAt = nil
         } else if !new.onAC, [20, 10, 5].contains(new.percent), warnedAt != new.percent {
             warnedAt = new.percent
-            NotchModel.shared.show(Banner(icon: .symbol(new.symbol),
-                                          tint: .red,
+            NotchModel.shared.show(Banner(icon: .symbol("battery.25percent"),
+                                          tint: NotchTheme.problem,
                                           title: "Low battery",
                                           subtitle: "Plug in your Mac soon",
                                           trailing: "\(new.percent)%",
                                           duration: 4,
-                                          shakes: true))
+                                          attention: .shake))
         }
     }
 }
@@ -176,27 +199,27 @@ final class BluetoothMonitor: NSObject {
 
     private func announce(_ device: IOBluetoothDevice, connected: Bool) {
         guard Settings.shared.bool(Settings.Key.bluetooth) else { return }
-        NotchModel.shared.show(Banner(icon: .symbol(symbol(for: device)),
-                                      tint: connected ? .blue : .gray,
-                                      title: device.name ?? "Bluetooth device",
-                                      subtitle: connected ? "Connected" : "Disconnected",
-                                      duration: 3))
-    }
-
-    private func symbol(for device: IOBluetoothDevice) -> String {
-        let name = (device.name ?? "").lowercased()
-        if name.contains("airpods max") { return "airpodsmax" }
-        if name.contains("airpods pro") { return "airpodspro" }
-        if name.contains("airpods") { return "airpods" }
-        if name.contains("beats") { return "beats.headphones" }
-        if name.contains("keyboard") { return "keyboard" }
-        if name.contains("mouse") { return "magicmouse" }
-        if name.contains("trackpad") { return "rectangle.and.hand.point.up.left" }
-        switch device.deviceClassMajor {
-        case UInt32(kBluetoothDeviceClassMajorAudio): return "headphones"
-        case UInt32(kBluetoothDeviceClassMajorPhone): return "iphone"
-        case UInt32(kBluetoothDeviceClassMajorPeripheral): return "keyboard"
-        default: return "dot.radiowaves.left.and.right"
+        guard connected else {
+            let snapshot = DeviceSnapshot.from(device)
+            NotchModel.shared.show(Banner(icon: .symbol(DeviceImages.symbol(name: snapshot.name, kind: snapshot.kind)),
+                                          tint: NotchTheme.textPrimary.opacity(0.55), title: snapshot.name, subtitle: "Disconnected",
+                                          duration: 3))
+            return
+        }
+        // Opening the case already showed its card; the connect that follows
+        // shouldn't pop up a second one.
+        if AirPodsProximityMonitor.shared.recentlyShown(product: DeviceSnapshot.from(device).productID) { return }
+        Task { @MainActor in
+            // AirPods and headsets report battery a moment after the link settles.
+            var snapshot = DeviceSnapshot.from(device)
+            for _ in 0..<3 where snapshot.batteries.isEmpty {
+                try? await Task.sleep(for: .milliseconds(700))
+                snapshot.batteries = DeviceSnapshot.batteries(device)
+            }
+            NotchModel.shared.show(Banner(icon: snapshot.image, title: snapshot.name,
+                                          subtitle: snapshot.subtitle("Connected"), duration: 4,
+                                          card: Banner.Card(image: snapshot.image,
+                                                            gauges: snapshot.batteries.gauges)))
         }
     }
 }

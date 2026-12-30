@@ -1,4 +1,5 @@
 import AppKit
+import NotchShared
 import SwiftUI
 
 /// A live activity the notch can show in its compact state. It only names the
@@ -52,12 +53,23 @@ enum NotchTab: String, CaseIterable, Identifiable {
     case media, timers, claude, terminal
     var id: String { rawValue }
 
+    /// False when the user turned the activity off in the menu.
+    @MainActor var isEnabled: Bool {
+        let settings = Settings.shared
+        switch self {
+        case .media: return settings.bool(Settings.Key.media)
+        case .timers: return settings.bool(Settings.Key.timers) || settings.bool(Settings.Key.clockTimers)
+        case .claude: return settings.bool(Settings.Key.claude)
+        case .terminal: return settings.bool(Settings.Key.terminal)
+        }
+    }
+
     var symbol: String {
         switch self {
         case .media: "music.note"
         case .timers: "timer"
         case .claude: "sparkle"
-        case .terminal: "apple.terminal"
+        case .terminal: "terminal"
         }
     }
 
@@ -75,6 +87,8 @@ enum NotchTab: String, CaseIterable, Identifiable {
 /// the notch grow wider for a few seconds, like an incoming call on iPhone.
 struct Banner: Identifiable, Equatable {
     enum Icon: Equatable {
+        /// The raised hand: Claude needs you.
+        case hand
         case symbol(String)
         case claude
         case app(String)
@@ -84,11 +98,33 @@ struct Banner: Identifiable, Equatable {
     struct Action: Equatable {
         var title: String
         var id: String
+        /// Orange, reserved for answering Claude; other buttons are white.
+        var answersClaude = false
     }
 
-    let id = UUID()
+    /// A battery ring on a device card ("L", "R", "Case", or "" for one battery).
+    struct Gauge: Equatable {
+        var label: String
+        var percent: Int
+        var charging = false
+    }
+
+    /// Makes the banner a tall card: a large product image plus battery rings,
+    /// like the AirPods pop-up on iPhone.
+    struct Card: Equatable {
+        var image: Icon
+        var gauges: [Gauge]
+        /// Raises a picture whose artwork sits low in its frame, like macOS\'s MacBook.
+        var imageLift: CGFloat = 0
+    }
+
+    var id = UUID()
+    /// Identifies a live banner so its source can update or dismiss it
+    /// (e.g. the AirPods card while the case lid is open).
+    var key: String?
     var icon: Icon
-    var tint: Color
+    /// Colours carry meaning (see NotchTheme): white unless something is wrong or waiting.
+    var tint: Color = NotchTheme.textPrimary
     var title: String
     var subtitle: String?
     var trailing: String?
@@ -98,7 +134,12 @@ struct Banner: Identifiable, Equatable {
     var tab: NotchTab?
     /// Bundle id to bring forward when the banner is clicked.
     var openBundle: String?
-    var shakes = false
+    enum Attention { case nudge, shake }
+    /// Nudge when it's waiting for you, shake when something is wrong.
+    var attention: Attention?
+    /// A permission request that can be answered right here.
+    var ask: PermissionPrompt?
+    var card: Card?
 
     static func == (a: Banner, b: Banner) -> Bool { a.id == b.id }
 }

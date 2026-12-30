@@ -14,11 +14,15 @@
 		39FB7D03D9D4A4E4B280A54A /* AgentActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D8EDCEBBE81864C4A5121F /* AgentActivity.swift */; };
 		744F5ADC603CBB75EF05D037 /* LiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1EB091AC74052A66FCEC8F6 /* LiveActivityController.swift */; };
 		8783D03D19E7EE4ECAA635A0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9561EA220B787BF87111AEF4 /* Assets.xcassets */; };
+		90E07A411955363E2C3F7411 /* Alerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B75F1538FBE46A17CFDDB92B /* Alerts.swift */; };
+		90EBCD19933972696D3C5C66 /* RequestViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 566A4A1D44491C2AD53C0293 /* RequestViews.swift */; };
 		93C5346308A5F7A63654BEDC /* CaffeinateIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A796B4FCCD1373E4CF387369 /* CaffeinateIntent.swift */; };
+		9511118E8EBF9F39A6DE011C /* PhoneTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCE82D68499CC8A2E229184 /* PhoneTheme.swift */; };
 		AF22FE73F6A82C4669776F1D /* DynamicNotchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B706F3181F9707BF31D6A52E /* DynamicNotchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B2916C1B625003B0069D7D8A /* CaffeinateIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A796B4FCCD1373E4CF387369 /* CaffeinateIntent.swift */; };
 		C5BE75C9375923E882A18B3C /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E282E677870B570766452C3 /* ContentView.swift */; };
 		D9D74F93073739CE11C75949 /* DynamicNotchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37ACFD4C584945E41A14CBF /* DynamicNotchApp.swift */; };
+		F07F2C41429D55507C0DB6A5 /* PhoneTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCE82D68499CC8A2E229184 /* PhoneTheme.swift */; };
 		FAC553A9ED80D962C62C56F6 /* AgentActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D8EDCEBBE81864C4A5121F /* AgentActivity.swift */; };
 /* End PBXBuildFile section */
 
@@ -48,6 +52,7 @@
 
 /* Begin PBXFileReference section */
 		2905C4AF8136D13AFD348F27 /* MacLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLink.swift; sourceTree = "<group>"; };
+		566A4A1D44491C2AD53C0293 /* RequestViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestViews.swift; sourceTree = "<group>"; };
 		7D49729101C1C158A96C0841 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		88D76896F4283ABF92591813 /* AgentStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AgentStatus.swift; path = ../../Sources/NotchShared/AgentStatus.swift; sourceTree = "<group>"; };
 		8E282E677870B570766452C3 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -55,11 +60,13 @@
 		9CEBEF9CF5838E670D65C478 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A796B4FCCD1373E4CF387369 /* CaffeinateIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaffeinateIntent.swift; sourceTree = "<group>"; };
 		B706F3181F9707BF31D6A52E /* DynamicNotchWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = DynamicNotchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B75F1538FBE46A17CFDDB92B /* Alerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Alerts.swift; sourceTree = "<group>"; };
 		B78DDFFDED9E84CDC5BB489F /* DynamicNotch.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DynamicNotch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1EB091AC74052A66FCEC8F6 /* LiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityController.swift; sourceTree = "<group>"; };
 		C7D8EDCEBBE81864C4A5121F /* AgentActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivity.swift; sourceTree = "<group>"; };
 		E37ACFD4C584945E41A14CBF /* DynamicNotchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicNotchApp.swift; sourceTree = "<group>"; };
 		F760BAAAE80AFF14D2DF2325 /* AgentLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentLiveActivity.swift; sourceTree = "<group>"; };
+		FDCE82D68499CC8A2E229184 /* PhoneTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTheme.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -78,6 +85,7 @@
 				C7D8EDCEBBE81864C4A5121F /* AgentActivity.swift */,
 				88D76896F4283ABF92591813 /* AgentStatus.swift */,
 				A796B4FCCD1373E4CF387369 /* CaffeinateIntent.swift */,
+				FDCE82D68499CC8A2E229184 /* PhoneTheme.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -94,12 +102,14 @@
 		D28E0E75092F3E52D6F7023B /* App */ = {
 			isa = PBXGroup;
 			children = (
+				B75F1538FBE46A17CFDDB92B /* Alerts.swift */,
 				9561EA220B787BF87111AEF4 /* Assets.xcassets */,
 				8E282E677870B570766452C3 /* ContentView.swift */,
 				E37ACFD4C584945E41A14CBF /* DynamicNotchApp.swift */,
 				9CEBEF9CF5838E670D65C478 /* Info.plist */,
 				C1EB091AC74052A66FCEC8F6 /* LiveActivityController.swift */,
 				2905C4AF8136D13AFD348F27 /* MacLink.swift */,
+				566A4A1D44491C2AD53C0293 /* RequestViews.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -211,11 +221,14 @@
 			files = (
 				39FB7D03D9D4A4E4B280A54A /* AgentActivity.swift in Sources */,
 				28DBD298BFDE70427D3F86DF /* AgentStatus.swift in Sources */,
+				90E07A411955363E2C3F7411 /* Alerts.swift in Sources */,
 				93C5346308A5F7A63654BEDC /* CaffeinateIntent.swift in Sources */,
 				C5BE75C9375923E882A18B3C /* ContentView.swift in Sources */,
 				D9D74F93073739CE11C75949 /* DynamicNotchApp.swift in Sources */,
 				744F5ADC603CBB75EF05D037 /* LiveActivityController.swift in Sources */,
 				2B2C527D5E5FF2BC41BEF7D4 /* MacLink.swift in Sources */,
+				F07F2C41429D55507C0DB6A5 /* PhoneTheme.swift in Sources */,
+				90EBCD19933972696D3C5C66 /* RequestViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -227,6 +240,7 @@
 				21F77C62B7B2C3FD192FBB48 /* AgentLiveActivity.swift in Sources */,
 				2D512279039B8DFD103F07E5 /* AgentStatus.swift in Sources */,
 				B2916C1B625003B0069D7D8A /* CaffeinateIntent.swift in Sources */,
+				9511118E8EBF9F39A6DE011C /* PhoneTheme.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

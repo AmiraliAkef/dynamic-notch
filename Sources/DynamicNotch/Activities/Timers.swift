@@ -179,14 +179,14 @@ final class TimerStore: ObservableObject {
     private func ring(_ id: UUID) {
         update(id) { $0.isRinging = true }
         guard let timer = timers.first(where: { $0.id == id }) else { return }
-        model.show(Banner(icon: .symbol("timer"),
-                          tint: .orange,
+        model.show(Banner(icon: .symbol("bell.fill"),
+                          tint: NotchTheme.attention,
                           title: timer.label ?? "Timer done",
                           subtitle: "\(formatDuration(timer.duration)) timer",
                           duration: 60,
                           action: .init(title: "Stop", id: "timer.stop.\(id)"),
                           tab: .timers,
-                          shakes: true))
+                          attention: .nudge))
         startAlarm()
         // Auto-dismiss after a minute, like the iPhone's timer.
         Task { @MainActor in
@@ -202,7 +202,7 @@ final class TimerStore: ObservableObject {
                 let sound = NSSound(named: "Glass")
                 sound?.play()
                 alarm = sound
-                NotchModel.shared.shakeCount += 1
+                NotchModel.shared.nudgeCount += 1
                 try? await Task.sleep(for: .seconds(1.6))
             }
         }

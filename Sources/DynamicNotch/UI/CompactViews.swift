@@ -1,218 +1,229 @@
 import SwiftUI
 
-/// Places content on either side of the camera notch — or, when `notchWidth`
-/// is nil, side by side in one small "minimal" slot (split mode, where two
-/// activities share the notch like on iPhone).
+/// Where a compact activity is drawn.
+enum CompactSlot: Equatable {
+    /// Both sides of the camera.
+    case around(notchWidth: CGFloat)
+    /// Split mode's left wing, attached to the notch.
+    case wing
+    /// Split mode's second piece, which pads itself.
+    case bubble
+}
+
+/// Symbol left, value right, in any slot.
 struct CompactLayout<Leading: View, Trailing: View>: View {
-    var notchWidth: CGFloat?
+    var slot: CompactSlot
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        if let notchWidth {
+        switch slot {
+        case .around(let notchWidth):
             HStack(spacing: 0) {
-                leading.frame(width: Layout.compactSide - 6, alignment: .center).padding(.leading, 6)
-                Color.clear.frame(width: notchWidth)
-                trailing.frame(width: Layout.compactSide - 6, alignment: .center).padding(.trailing, 6)
-            }
-        } else {
-            HStack(spacing: 6) {
                 leading
-                trailing.frame(maxWidth: 40)
+                    .padding(.leading, NotchTheme.Space.s)
+                    .frame(width: NotchLayout.compactWing, alignment: .leading)
+                Color.clear.frame(width: notchWidth)
+                trailing
+                    .padding(.trailing, NotchTheme.Space.s)
+                    .frame(width: NotchLayout.compactWing, alignment: .trailing)
             }
-            .frame(width: Layout.minimalWidth)
+        case .wing, .bubble:
+            HStack(spacing: 4) {
+                leading
+                Spacer(minLength: 0)
+                trailing
+            }
+            .padding(.horizontal, slot == .wing ? 6 : 0)
         }
     }
 }
 
 struct CompactView: View {
     var activity: Activity
-    var notchWidth: CGFloat?
+    var slot: CompactSlot
 
     var body: some View {
-        switch activity.source {
-        case .media: MediaCompact(notchWidth: notchWidth)
-        case .timer(let id): TimerCompact(id: id, notchWidth: notchWidth)
-        case .stopwatch: StopwatchCompact(notchWidth: notchWidth)
-        case .clockTimer(let id): ClockTimerCompact(id: id, notchWidth: notchWidth)
-        case .claude(let id): ClaudeCompact(id: id, notchWidth: notchWidth)
-        case .terminal(let id): TerminalCompact(id: id, notchWidth: notchWidth)
+        Group {
+            switch activity.source {
+            case .media: MediaCompact(slot: slot)
+            case .timer(let id): TimerCompact(id: id, slot: slot)
+            case .stopwatch: StopwatchCompact(slot: slot)
+            case .clockTimer(let id): ClockTimerCompact(id: id, slot: slot)
+            case .claude(let id): ClaudeCompact(id: id, slot: slot)
+            case .terminal(let id): TerminalCompact(id: id, slot: slot)
+            }
         }
+        .accessibilityAddTraits(.isButton)
     }
 }
 
-private let compactFont = Font.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit()
+/// Time in a compact slot; shrinks when it has hours.
+private struct CompactTime: View {
+    var text: String
+    var color: Color = NotchTheme.textPrimary
 
-struct MediaCompact: View {
-    var notchWidth: CGFloat?
+    var body: some View {
+        Text(text).font(NotchTheme.Fonts.value).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+    }
+}
+
+/// The time left as a ring, with a clock-hand tick, or a pause symbol.
+struct TimerRing: View {
+    var remaining: Double
+    var paused: Bool
+    var size: CGFloat = 20
+
+    var body: some View {
+        NotchRing(progress: remaining, size: size, lineWidth: size * 0.125) {
+            if paused {
+                Image(systemName: "pause.fill").font(.system(size: size * 0.4, weight: .bold))
+            } else {
+                Capsule().frame(width: size * 0.1, height: size * 0.3).offset(y: -size * 0.1)
+            }
+        }
+        .opacity(paused ? 0.55 : 1)
+    }
+}
+
+private struct MediaCompact: View {
+    var slot: CompactSlot
     @ObservedObject private var store = NowPlayingStore.shared
 
     var body: some View {
-        CompactLayout(notchWidth: notchWidth) {
+        // In the glass capsule the art follows the capsule's round end.
+        let onGlass = slot == .bubble && DisplayOptions.usesGlass
+        let size: CGFloat = onGlass ? 20 : 22
+        CompactLayout(slot: slot) {
             Group {
                 if let art = store.info.artwork {
                     Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
                 } else {
-                    Image(systemName: "music.note").foregroundStyle(.white.opacity(0.8))
+                    Image(systemName: "music.note").font(.system(size: 13, weight: .semibold))
                 }
             }
-            .frame(width: 22, height: 22)
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: onGlass ? size / 2 : NotchTheme.Radius.artSmall,
+                                        style: .continuous))
         } trailing: {
             Waveform(playing: store.info.isPlaying, color: store.info.tint)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(store.info.isPlaying ? "Playing" : "Paused"), \(store.info.title)")
     }
 }
 
-struct TimerCompact: View {
+private struct TimerCompact: View {
     var id: UUID
-    var notchWidth: CGFloat?
+    var slot: CompactSlot
     @ObservedObject private var store = TimerStore.shared
 
     var body: some View {
         if let timer = store.timers.first(where: { $0.id == id }) {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
-                CompactLayout(notchWidth: notchWidth) {
-                    ZStack {
-                        ProgressRing(progress: timer.progress(at: context.date), color: .orange)
-                        Image(systemName: timer.isRinging ? "bell.fill" : "timer")
-                            .font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
+                let time = timer.isRinging ? "0:00" : formatClock(timer.remaining(at: context.date))
+                let state = timer.isRinging ? "done" : "\(time) left\(timer.isPaused ? ", paused" : "")"
+                CompactLayout(slot: slot) {
+                    if timer.isRinging {
+                        Image(systemName: "bell.fill").font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(NotchTheme.attention)
+                    } else {
+                        TimerRing(remaining: 1 - timer.progress(at: context.date), paused: timer.isPaused)
                     }
-                    .frame(width: 20, height: 20)
                 } trailing: {
-                    Text(timer.isRinging ? "0:00" : formatClock(timer.remaining(at: context.date)))
-                        .font(compactFont)
-                        .foregroundStyle(timer.isPaused ? .orange.opacity(0.55) : .orange)
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                    CompactTime(text: time, color: timer.isRinging ? NotchTheme.attention
+                                    : .white.opacity(timer.isPaused ? 0.55 : 1))
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(timer.label ?? "Timer"), \(state)")
             }
         }
     }
 }
 
-struct StopwatchCompact: View {
-    var notchWidth: CGFloat?
+private struct StopwatchCompact: View {
+    var slot: CompactSlot
     @ObservedObject private var store = TimerStore.shared
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            CompactLayout(notchWidth: notchWidth) {
-                Image(systemName: "stopwatch").font(.system(size: 15, weight: .semibold)).foregroundStyle(.orange)
+            let time = formatElapsed(store.stopwatch.elapsed(at: context.date))
+            CompactLayout(slot: slot) {
+                Image(systemName: "stopwatch").font(.system(size: 15, weight: .semibold))
             } trailing: {
-                Text(formatElapsed(store.stopwatch.elapsed(at: context.date)))
-                    .font(compactFont)
-                    .foregroundStyle(store.stopwatch.isRunning ? .orange : .orange.opacity(0.55))
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                CompactTime(text: time, color: .white.opacity(store.stopwatch.isRunning ? 1 : 0.55))
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Stopwatch, \(time)\(store.stopwatch.isRunning ? "" : ", paused")")
         }
     }
 }
 
-struct ClockTimerCompact: View {
+private struct ClockTimerCompact: View {
     var id: String
-    var notchWidth: CGFloat?
+    var slot: CompactSlot
     @ObservedObject private var store = ClockTimerWatcher.shared
 
     var body: some View {
         if let timer = store.timers.first(where: { $0.id == id }) {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
-                CompactLayout(notchWidth: notchWidth) {
-                    ZStack {
-                        ProgressRing(progress: timer.progress(at: context.date), color: .orange)
+                let time = formatClock(timer.remaining(at: context.date))
+                CompactLayout(slot: slot) {
+                    NotchRing(progress: 1 - timer.progress(at: context.date)) {
                         AppIcon(bundleID: "com.apple.clock", size: 13)
                     }
-                    .frame(width: 20, height: 20)
+                    .opacity(timer.isPaused ? 0.55 : 1)
                 } trailing: {
-                    Text(formatClock(timer.remaining(at: context.date)))
-                        .font(compactFont)
-                        .foregroundStyle(timer.isPaused ? .orange.opacity(0.55) : .orange)
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                    CompactTime(text: time, color: .white.opacity(timer.isPaused ? 0.55 : 1))
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(timer.title ?? "Clock timer"), \(time) left\(timer.isPaused ? ", paused" : "")")
             }
         }
     }
 }
 
-struct ClaudeCompact: View {
+private struct ClaudeCompact: View {
     var id: String
-    var notchWidth: CGFloat?
+    var slot: CompactSlot
     @ObservedObject private var store = ClaudeStore.shared
 
     var body: some View {
         if let session = store.sessions.first(where: { $0.id == id }) {
-            CompactLayout(notchWidth: notchWidth) {
-                ClaudeMark(spinning: session.state == .working).frame(width: 18, height: 18)
+            let waiting = session.state == .waiting
+            CompactLayout(slot: slot) {
+                ClaudeMark(working: session.state == .working).frame(width: 18, height: 18)
             } trailing: {
-                if session.state == .waiting {
-                    HStack(spacing: 4) {
-                        PulseDot(color: .claude)
-                        Image(systemName: "hand.raised.fill").font(.system(size: 11)).foregroundStyle(.claude)
-                    }
+                if waiting {
+                    ClaudeHand(style: .capsule)
                 } else {
-                    WorkingDots(color: .claude)
+                    WorkingDots(color: NotchTheme.textPrimary)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(waiting ? "Claude needs you, \(session.project)"
+                                        : "Claude is working, \(session.project)")
         }
     }
 }
 
-struct TerminalCompact: View {
+private struct TerminalCompact: View {
     var id: String
-    var notchWidth: CGFloat?
+    var slot: CompactSlot
     @ObservedObject private var store = TerminalStore.shared
 
     var body: some View {
         if let command = store.sessions.first(where: { $0.id == id })?.current {
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                CompactLayout(notchWidth: notchWidth) {
-                    Image(systemName: "apple.terminal.fill")
-                        .font(.system(size: 15)).foregroundStyle(.green)
+                let time = formatElapsed(context.date.timeIntervalSince(command.start))
+                CompactLayout(slot: slot) {
+                    Image(systemName: "terminal").font(.system(size: 14, weight: .semibold))
                 } trailing: {
-                    Text(formatElapsed(context.date.timeIntervalSince(command.start)))
-                        .font(compactFont).foregroundStyle(.green)
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                    CompactTime(text: time)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Running \(shortCommand(command.command)), \(time)")
             }
-        }
-    }
-}
-
-// MARK: - Banner
-
-struct BannerView: View {
-    var banner: Banner
-    var notchHeight: CGFloat
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: notchHeight - 4)
-            HStack(spacing: 12) {
-                BannerIconView(icon: banner.icon, tint: banner.tint, size: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(banner.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if let subtitle = banner.subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let action = banner.action {
-                    PillButton(title: action.title, tint: banner.tint, filled: true) {
-                        MessageRouter.performBannerAction(action.id)
-                    }
-                } else if let trailing = banner.trailing {
-                    Text(trailing)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(banner.tint)
-                }
-            }
-            .padding(.horizontal, 18)
-            .frame(maxHeight: .infinity)
         }
     }
 }
